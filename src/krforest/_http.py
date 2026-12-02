@@ -393,6 +393,17 @@ def _normalize_payload(
             api_key=api_key,
         )
 
+    parsed_total_count = to_int_or_none(body.get("totalCount"))
+    if "items" not in body and (parsed_total_count or 0) > 0:
+        # 정상 코드인데 건수를 선언하고 items key가 없으면 envelope 형식이 바뀐 것이다 —
+        # 빈 page를 성공으로 돌려주면 페이지 순회가 거기서 조용히 끝난다.
+        raise ForestParseError(
+            f"response declared totalCount={parsed_total_count} but body has no items key "
+            f"(body keys={sorted(str(key) for key in body)[:10]})",
+            provider=provider,
+            endpoint=endpoint,
+            failure_kind="envelope",
+        )
     try:
         items = normalize_items(body.get("items", []))
     except TypeError as exc:
@@ -404,7 +415,6 @@ def _normalize_payload(
             failure_kind="parse",
         ) from exc
 
-    parsed_total_count = to_int_or_none(body.get("totalCount"))
     return NormalizedPayload(
         items=items,
         page_no=to_int_or_none(body.get("pageNo")),

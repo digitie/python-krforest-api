@@ -23,6 +23,7 @@ from .exceptions import (
     ForestParseError,
     ForestRateLimitError,
     ForestRequestError,
+    ForestSchemaDriftError,
     ForestServerError,
 )
 from .models import (
@@ -72,6 +73,7 @@ __all__ = [
     "ForestParseError",
     "ForestRateLimitError",
     "ForestRequestError",
+    "ForestSchemaDriftError",
     "ForestServerError",
     "LandslideForecastIssue",
     "MountainStation",

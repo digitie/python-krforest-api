@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+### 형식 변경 감지 (2026-12-02)
+
+- typed 모델로 파싱하는 endpoint(산악기상·산불위험 3종·청정넷 2종·산사태 예보발령·휴양림 예약·
+  전국휴양림표준데이터)와 등산로·둘레길 SHP 레이어에서, 선언 필드의 원천 key 별칭이 응답 전체에서
+  하나도 없으면 `ForestSchemaDriftError`(`ForestParseError` 하위, `failure_kind="schema_drift"`)를
+  낸다. 종전엔 오류 없이 그 필드가 모든 행에서 None이었다. 값은 메시지에 싣지 않는다.
+- 정상 코드인데 `totalCount>0`이고 `items` key가 없으면 `ForestParseError(failure_kind="envelope")`.
+- `ForestClient(schema_drift="warn")`으로 경고만 남기게 낮출 수 있다(기본 `"raise"`).
+
+### Fixed
+
+- 전국휴양림표준데이터: data.go.kr 표준 명세 이름 `rcrfrstAr`(면적)·`mainFcltyNm`(주요시설)·
+  `telephoneNumber`(전화)를 읽는다. 종전 파서는 `rcrfrstFcltyAr`·`mstrFclty`·`phoneNumber`만 읽어
+  `area`·`main_facilities`·`phone_number`가 늘 None이었다. 옛 이름도 계속 읽는다.
+
 ### TPS 제어 변경
 
 - 공통 `AsyncTokenBucket`으로 FIFO·취소·유한한 수치 검증·1 TPS 미만 설정을 지원한다.

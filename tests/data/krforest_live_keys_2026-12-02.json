@@ -1,0 +1,168 @@
+{
+ "_note": "2026-12-02 live page 1(num_of_rows=20)의 item key 이름만(값 없음). keys=key별 등장 행 수. standard_recreation_forests는 이 키로 403이라 data.go.kr 표준 명세(15013111)의 출력 필드다.",
+ "mountain_weather": {
+  "source": "live",
+  "items": 20,
+  "keys": {
+   "cprn": 20,
+   "hm10m": 20,
+   "hm2m": 20,
+   "localarea": 20,
+   "obsid": 20,
+   "obsname": 20,
+   "pa": 20,
+   "rn": 20,
+   "tm": 20,
+   "tm10m": 20,
+   "tm2m": 20,
+   "ts": 20,
+   "wd10m": 20,
+   "wd10mstr": 20,
+   "wd2m": 20,
+   "wd2mstr": 20,
+   "ws10m": 20,
+   "ws2m": 20
+  }
+ },
+ "wildfire_risk_forecast": {
+  "source": "live",
+  "items": 1,
+  "keys": {
+   "analdate": 1,
+   "area": 1,
+   "d1": 1,
+   "d2": 1,
+   "d3": 1,
+   "d4": 1,
+   "doname": 1,
+   "maxi": 1,
+   "meanavg": 1,
+   "mini": 1,
+   "regioncode": 1,
+   "searchcd": 1,
+   "std": 1
+  }
+ },
+ "wildfire_risk_forecast_sido": {
+  "source": "live",
+  "items": 16,
+  "keys": {
+   "analdate": 16,
+   "area": 16,
+   "d1": 16,
+   "d2": 16,
+   "d3": 16,
+   "d4": 16,
+   "doname": 16,
+   "maxi": 16,
+   "meanavg": 16,
+   "mini": 16,
+   "regioncode": 16,
+   "std": 16
+  }
+ },
+ "wildfire_risk_forecast_sigungu": {
+  "source": "live",
+  "items": 20,
+  "keys": {
+   "analdate": 20,
+   "area": 20,
+   "d1": 20,
+   "d2": 20,
+   "d3": 20,
+   "d4": 20,
+   "doname": 20,
+   "maxi": 20,
+   "meanavg": 20,
+   "mini": 20,
+   "regioncode": 20,
+   "sigucode": 20,
+   "sigun": 20,
+   "std": 20,
+   "upplocalcd": 20
+  }
+ },
+ "landslide_forecast_issues": {
+  "source": "live",
+  "items": 20,
+  "keys": {
+   "frcstIssuKindCd": 20,
+   "frcstIssuKindNm": 20,
+   "frcstIssuStts": 20,
+   "frstFrcstIssuDt": 20,
+   "lastFrcstRmvDt": 20,
+   "ocrnFrcstIssuInsttNm": 20,
+   "prctnInfoAnlssDt": 11
+  }
+ },
+ "forest_dust_stations": {
+  "source": "live",
+  "items": 84,
+  "keys": {
+   "obsrr_nm": 84,
+   "eqpmn_nm": 82,
+   "obsrr_haslv": 53,
+   "obsrr_dscrt": 39,
+   "eqpmn_model_nm": 82,
+   "obsrr_lngtd": 73,
+   "obsrr_instl_dt": 84,
+   "obsrr_addr": 84,
+   "obsrr_lttd": 73,
+   "eqpmn_mkr_nm": 82,
+   "obsrr_tpcd": 84,
+   "obsrr_group_cd": 84,
+   "obsrr_mdm_no": 33
+  }
+ },
+ "forest_dust_measurements": {
+  "source": "live",
+  "items": 20,
+  "keys": {
+   "obsrt_dtm": 20,
+   "obsrt_tmprt": 20,
+   "avoc_obsrt_pm01_val": 20,
+   "obsrt_ws": 20,
+   "obsrt_pm10_val": 20,
+   "obsrt_pm25_val": 20,
+   "avoc_obsrt_pm10_val": 20,
+   "avoc_obsrt_pm25_val": 20,
+   "obsrt_hmdt": 20,
+   "obsrt_pm01_val": 20,
+   "obsrr_tpcd": 20,
+   "obsrt_wndrc_val": 20
+  }
+ },
+ "national_recreation_forest_reservations": {
+  "source": "live",
+  "items": 20,
+  "keys": {
+   "goodsnm": 20,
+   "insttid": 20,
+   "insttnm": 20,
+   "status": 20,
+   "stngdt": 20
+  }
+ },
+ "standard_recreation_forests": {
+  "source": "data.go.kr standard spec 15013111",
+  "items": 1,
+  "keys": {
+   "rcrfrstNm": 1,
+   "ctprvnNm": 1,
+   "rcrfrstType": 1,
+   "rcrfrstAr": 1,
+   "aceptncCo": 1,
+   "admfee": 1,
+   "stayngPosblYn": 1,
+   "mainFcltyNm": 1,
+   "rdnmadr": 1,
+   "institutionNm": 1,
+   "telephoneNumber": 1,
+   "homepageUrl": 1,
+   "latitude": 1,
+   "longitude": 1,
+   "referenceDate": 1,
+   "instt_code": 1
+  }
+ }
+}

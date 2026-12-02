@@ -211,6 +211,29 @@ Notes:
 폐쇄·통행 가능 여부를 실시간으로 보장하지 않으므로 이 모델에 운영 상태를 만들어내지
 않는다.
 
+## 형식 변경 감지 (2026-12-02)
+
+파서는 원천 key가 없으면 그 필드를 None으로 둔다. 원천이 필드 이름을 바꾸면 오류 없이 모든
+행이 비게 되므로(python-krex-api#22 휴게소 표준데이터 사고와 같은 부류), typed 모델로 파싱하는
+endpoint마다 "원천이 보내는 필드 → key 별칭"을 `krforest.parser.RESPONSE_SCHEMAS`에, 노선 SHP는
+`krforest.spatial.SPATIAL_FEATURE_SCHEMAS`에 선언한다(파서가 같은 표를 읽는다). 응답 page(SHP는
+레이어)의 **모든 행에서** 어떤 선언 필드의 별칭이 하나도 없으면 `ForestSchemaDriftError`
+(`ForestParseError` 하위, `failure_kind="schema_drift"`)를 낸다. 예외에는 endpoint, 사라진 필드와
+별칭(`missing_fields`), 별칭에 안 맞는 key 최대 10개(`unmapped_keys`)만 싣고 값은 싣지 않는다.
+
+- 값이 빈 key(`""`·null)는 있는 것으로 본다. 일부 행에만 key가 없는 것도 정상이다.
+- 원천이 빈 값을 key째 빼는 희소 필드(청정넷 관측소의 좌표·고도·설명·장비)와 일부 scope에만
+  오는 필드(산불위험 상위지역코드)는 선언하지 않는다.
+- 선언 표는 2026-12-02 live 응답 page 1로 맞췄다(`tests/data/krforest_live_keys_2026-12-02.json`,
+  key 이름만). 전국휴양림표준데이터는 이 키로 403이라 data.go.kr 표준 명세(15013111)로 맞췄다 —
+  명세의 `rcrfrstAr`·`mainFcltyNm`·`telephoneNumber`를 종전 파서가 못 읽어 면적·주요시설·전화가
+  늘 None이었다(이번에 고침, 옛 이름도 계속 읽는다).
+- raw endpoint, 사방댐, 포인트 SHP(수목원 등 — forest.go.kr 다운로드 이력 POST 없이 표본을 못 떴다),
+  휴양림 파일 조합(`recreation_forests`)은 아직 검사하지 않는다.
+- 정상 코드인데 `totalCount>0`이고 body에 `items` key가 없으면 `ForestParseError(failure_kind="envelope")`.
+- 새 key가 생긴 것만으로는 실패하지 않는다.
+- 끄는 손잡이: `ForestClient(schema_drift="warn")`은 `krforest` logger 경고만 남긴다. 기본 `"raise"`.
+
 ## Exclusions
 
 Excluded examples include pure biology/specimen catalogs, forestry economics,

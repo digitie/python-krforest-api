@@ -184,7 +184,8 @@ async def test_data_go_json_endpoint_adds_type_and_parses_items(fake_client_fact
         ],
         total_count=2,
     )
-    client, session = fake_client_factory(FakeResponse(payload))
+    # 합성 item은 일부 key만 담는다 — 형식 변경 검사는 test_schema_drift.py가 본다.
+    client, session = fake_client_factory(FakeResponse(payload), schema_drift="warn")
 
     page = await client.safety.wildfire_risk_forecast(exclude_forecast=True, num_of_rows=2)
 
@@ -215,8 +216,9 @@ async def test_wildfire_risk_sido_and_sigungu_use_v2_filters(fake_client_factory
             "meanavg": "18",
         }
     )
+    # 합성 item은 일부 key만 담는다 — 형식 변경 검사는 test_schema_drift.py가 본다.
     client, session = fake_client_factory(
-        FakeResponse(sido_payload), FakeResponse(sigungu_payload)
+        FakeResponse(sido_payload), FakeResponse(sigungu_payload), schema_drift="warn"
     )
 
     sido = await client.safety.wildfire_risk_forecast_sido(
@@ -266,7 +268,8 @@ async def test_standard_recreation_forests_accepts_the_unwrapped_standard_envelo
     )
     assert "response" not in payload, payload.keys()
 
-    client, _session = fake_client_factory(FakeResponse(payload))
+    # 합성 item은 일부 key만 담는다 — 형식 변경 검사는 test_schema_drift.py가 본다.
+    client, _session = fake_client_factory(FakeResponse(payload), schema_drift="warn")
     page = await client.travel.standard_recreation_forests()
 
     assert page.total_count == 1
@@ -471,7 +474,8 @@ async def test_mountain_weather_unknown_station_leaves_enrichment_none(fake_clie
         {"obsid": "999999999", "obsname": "미등록관측소"},
         total_count=1,
     )
-    client, _session = fake_client_factory(FakeResponse(payload))
+    # 합성 item은 일부 key만 담는다 — 형식 변경 검사는 test_schema_drift.py가 본다.
+    client, _session = fake_client_factory(FakeResponse(payload), schema_drift="warn")
 
     page = await client.travel.mountain_weather(num_of_rows=1)
 
@@ -558,7 +562,8 @@ async def test_mountain_weather_missing_coordinate_is_none(fake_client_factory):
         {"stationName": "관악산", "xValue": "-99.000000", "yValue": "-99.000000"},
         total_count=1,
     )
-    client, _session = fake_client_factory(FakeResponse(payload))
+    # 합성 item은 일부 key만 담는다 — 형식 변경 검사는 test_schema_drift.py가 본다.
+    client, _session = fake_client_factory(FakeResponse(payload), schema_drift="warn")
 
     page = await client.travel.mountain_weather(num_of_rows=1)
 

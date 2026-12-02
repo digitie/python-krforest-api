@@ -6,7 +6,14 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from ._convert import extract_address, extract_coordinate, to_float_or_none
+from ._convert import (
+    ADDRESS_KEYS,
+    LATITUDE_KEYS,
+    LONGITUDE_KEYS,
+    extract_address,
+    extract_coordinate,
+    to_float_or_none,
+)
 from ._mountain_stations import MOUNTAIN_STATIONS
 from .models import (
     ErosionControlDam,
@@ -44,6 +51,166 @@ _GOODS_NAME_KEYS = ("goodsNm", "goodsnm", "상품명", "객실명", "시설명")
 _STAY_DATE_KEYS = ("stngDt", "stngdt", "숙박일자", "이용일자")
 _STATUS_KEYS = ("status", "상태", "예약상태")
 
+# ---------------------------------------------------------------------------
+# 모델 필드 → 원천 key 별칭 표
+# ---------------------------------------------------------------------------
+# 파서와 형식 변경 검사(:mod:`krforest._drift`)가 같은 표를 쓴다. ``RESPONSE_SCHEMAS``는
+# endpoint마다 "원천이 보내는 필드"만 고른다 — 원천에 처음부터 없거나 희소한 필드는 빼고
+# 그 이유를 적는다. 2026-12-02 live 응답(page 1)으로 맞췄다.
+
+MOUNTAIN_WEATHER_FIELDS: dict[str, tuple[str, ...]] = {
+    "obs_id": ("obsid", "obsId", "obs_id", "관측소ID"),
+    "obs_name": ("obsname", "obsName", "obs_name", "관측소명"),
+    "local_area": ("localarea", "localArea", "local_area", "지역"),
+    "observed_at": ("tm", "observedAt", "관측시간"),
+    "temperature_10m": ("tm10m", "temperature10m", "기온10m"),
+    "temperature_2m": ("tm2m", "temperature2m", "기온2m"),
+    "humidity_10m": ("hm10m", "humidity10m", "습도10m"),
+    "humidity_2m": ("hm2m", "humidity2m", "습도2m"),
+    "pressure": ("pa", "pressure", "기압"),
+    "rainfall_tipping": ("rn", "rainfallTipping", "전도식강우량"),
+    "rainfall_weight": ("cprn", "rainfallWeight", "무게식강우량"),
+    "ground_temperature": ("ts", "groundTemperature", "지면온도"),
+    "wind_direction_10m": ("wd10m", "windDirection10m", "풍향10m"),
+    "wind_direction_10m_name": ("wd10mstr", "windDirection10mName", "풍향10m문자"),
+    "wind_direction_2m": ("wd2m", "windDirection2m", "풍향2m"),
+    "wind_direction_2m_name": ("wd2mstr", "windDirection2mName", "풍향2m문자"),
+    "wind_speed_10m": ("ws10m", "windSpeed10m", "풍속10m"),
+    "wind_speed_2m": ("ws2m", "windSpeed2m", "풍속2m"),
+}
+
+_WILDFIRE_COMMON_FIELDS: dict[str, tuple[str, ...]] = {
+    "analysis_at": ("analdate", "analysisAt", "분석일시"),
+    "area": ("area", "areaName", "지역"),
+    "upper_region_code": ("upplocalcd", "upperRegionCode", "상위지역코드"),
+    "d1": ("d1",),
+    "d2": ("d2",),
+    "d3": ("d3",),
+    "d4": ("d4",),
+    "maximum": ("maxi", "maximum", "max"),
+    "mean_average": ("meanavg", "meanAverage", "평균"),
+    "minimum": ("mini", "minimum", "min"),
+    "standard_deviation": ("std", "standardDeviation", "표준편차"),
+}
+WILDFIRE_FIELDS: dict[WildfireScope, dict[str, tuple[str, ...]]] = {
+    "national": {
+        **_WILDFIRE_COMMON_FIELDS,
+        "region_code": ("regioncode", "regionCode", "지역코드", "sigucode"),
+        "region_name": ("doname", "regionName", "시도명", "sigun", "시군구명"),
+    },
+    "sigungu": {
+        **_WILDFIRE_COMMON_FIELDS,
+        "region_code": (
+            "sigucode", "sigunguCode", "시군구코드", "regioncode", "regionCode", "지역코드"
+        ),
+        "region_name": ("sigun", "sigunguName", "regionName", "시군구명", "doname", "시도명"),
+    },
+}
+WILDFIRE_FIELDS["sido"] = WILDFIRE_FIELDS["national"]
+
+DUST_MEASUREMENT_FIELDS: dict[str, tuple[str, ...]] = {
+    "station_code": ("obsrr_tpcd",),
+    "observed_at": ("obsrt_dtm",),
+    "temperature": ("obsrt_tmprt",),
+    "humidity": ("obsrt_hmdt",),
+    "wind_direction": ("obsrt_wndrc_val",),
+    "wind_speed": ("obsrt_ws",),
+    "pm10": ("obsrt_pm10_val",),
+    "pm25": ("obsrt_pm25_val",),
+    "pm01": ("obsrt_pm01_val",),
+    "avoc_pm10": ("avoc_obsrt_pm10_val",),
+    "avoc_pm25": ("avoc_obsrt_pm25_val",),
+    "avoc_pm01": ("avoc_obsrt_pm01_val",),
+}
+
+DUST_STATION_FIELDS: dict[str, tuple[str, ...]] = {
+    "station_name": ("obsrr_nm",),
+    "station_code": ("obsrr_tpcd",),
+    "station_group_code": ("obsrr_group_cd",),
+    "description": ("obsrr_dscrt",),
+    "address": (*ADDRESS_KEYS, "obsrr_addr"),
+    "installed_at": ("obsrr_instl_dt",),
+    "equipment_name": ("eqpmn_nm",),
+    "equipment_model": ("eqpmn_model_nm",),
+    "equipment_maker": ("eqpmn_mkr_nm",),
+    "equipment_reference_number": ("obsrr_mdm_no",),
+    "elevation": ("obsrr_haslv",),
+    "latitude": (*LATITUDE_KEYS, "obsrr_lttd"),
+    "longitude": (*LONGITUDE_KEYS, "obsrr_lngtd"),
+}
+
+LANDSLIDE_FORECAST_ISSUE_FIELDS: dict[str, tuple[str, ...]] = {
+    "issue_kind_code": ("frcstIssuKindCd", "forecastIssueKindCode"),
+    "issue_kind_name": ("frcstIssuKindNm", "forecastIssueKindName"),
+    "issuing_institution": ("ocrnFrcstIssuInsttNm", "issuingInstitution", "발생예보발령기관명"),
+    "status": ("frcstIssuStts", "status", "예보발령상태"),
+    "issued_at": ("frstFrcstIssuDt", "firstForecastIssueDate", "발령일시"),
+}
+
+RECREATION_FOREST_RESERVATION_FIELDS: dict[str, tuple[str, ...]] = {
+    "institution_id": _INSTITUTION_ID_KEYS,
+    "institution_name": _INSTITUTION_NAME_KEYS,
+    "goods_name": _GOODS_NAME_KEYS,
+    "stay_date": _STAY_DATE_KEYS,
+    "status": _STATUS_KEYS,
+}
+
+# 전국휴양림표준데이터(tn_pubr_public_rcrfrst_api). data.go.kr 표준 명세(2026-12-02 확인)는
+# 면적 ``rcrfrstAr``·주요시설 ``mainFcltyNm``·전화 ``telephoneNumber``다. 종전 파서는
+# ``rcrfrstFcltyAr``·``mstrFclty``·``phoneNumber``만 읽어 세 필드가 늘 None이었다 — 옛 이름도 둔다.
+STANDARD_RECREATION_FOREST_FIELDS: dict[str, tuple[str, ...]] = {
+    "name": ("rcrfrstNm", "휴양림명"),
+    "sido_name": ("ctprvnNm", "시도명"),
+    "forest_type": ("rcrfrstType", "휴양림구분"),
+    "area": ("rcrfrstAr", "rcrfrstFcltyAr", "휴양림면적"),
+    "capacity": ("aceptncCo", "수용인원수"),
+    "entrance_fee": ("admfee", "입장료"),
+    "accommodation_available": ("stayngPosblYn", "숙박가능여부"),
+    "main_facilities": ("mainFcltyNm", "mstrFclty", "주요시설명"),
+    "address": (*ADDRESS_KEYS, "소재지도로명주소", "소재지지번주소"),
+    "management_agency": ("institutionNm", "관리기관명"),
+    "phone_number": ("telephoneNumber", "phoneNumber", "휴양림전화번호", "관리기관전화번호"),
+    "homepage_url": ("homepageUrl", "홈페이지주소"),
+    "latitude": LATITUDE_KEYS,
+    "longitude": LONGITUDE_KEYS,
+    "reference_date": ("referenceDate", "데이터기준일자"),
+    "institution_code": ("instt_code", "제공기관코드"),
+}
+
+
+def _pick(fields: dict[str, tuple[str, ...]], *exclude: str) -> dict[str, tuple[str, ...]]:
+    return {name: aliases for name, aliases in fields.items() if name not in exclude}
+
+
+RESPONSE_SCHEMAS: dict[str, dict[str, tuple[str, ...]]] = {
+    # 응답에 좌표·고도·지역명이 없다(정적 관측지점 표로 채운다) — 표의 필드는 전부 온다.
+    "mountain_weather": dict(MOUNTAIN_WEATHER_FIELDS),
+    # 전국·시도 응답에는 상위지역코드가 없다(시군구만).
+    "wildfire_risk_forecast": _pick(WILDFIRE_FIELDS["national"], "upper_region_code"),
+    "wildfire_risk_forecast_sido": _pick(WILDFIRE_FIELDS["sido"], "upper_region_code"),
+    "wildfire_risk_forecast_sigungu": dict(WILDFIRE_FIELDS["sigungu"]),
+    "forest_dust_measurements": dict(DUST_MEASUREMENT_FIELDS),
+    # 관측소 응답은 빈 값을 key째 뺀다: 좌표 73/84·고도 53/84·설명 39/84·장비 82/84·
+    # 관리번호 33/84행에만 있다(2026-12-02) — 한 page가 통째로 그런 행일 수 있어 검사하지 않는다.
+    "forest_dust_stations": _pick(
+        DUST_STATION_FIELDS,
+        "description",
+        "equipment_name",
+        "equipment_model",
+        "equipment_maker",
+        "equipment_reference_number",
+        "elevation",
+        "latitude",
+        "longitude",
+    ),
+    "landslide_forecast_issues": dict(LANDSLIDE_FORECAST_ISSUE_FIELDS),
+    "national_recreation_forest_reservations": dict(RECREATION_FOREST_RESERVATION_FIELDS),
+    # 이 키로는 403(미등록)이라 live 응답을 못 떴다 — data.go.kr 표준 명세의 출력 필드로 맞췄다.
+    "standard_recreation_forests": dict(STANDARD_RECREATION_FOREST_FIELDS),
+}
+"""``ForestClient``가 typed 모델로 파싱하는 endpoint별 선언 필드. raw endpoint와 사방댐
+(좌표만, 이 키로 403이라 미확인)은 검사하지 않는다."""
+
 
 def parse_mountain_weather(row: dict[str, Any]) -> MountainWeather:
     """산악기상 원본 레코드를 typed 관측 모델로 파싱한다.
@@ -58,48 +225,42 @@ def parse_mountain_weather(row: dict[str, Any]) -> MountainWeather:
     """
 
     key_map = _lower_key_map(row)
-    obs_id = first_text(row, "obsid", "obsId", "obs_id", "관측소ID", key_map=key_map)
+    fields = MOUNTAIN_WEATHER_FIELDS
+
+    def text(name: str) -> str | None:
+        return first_text(row, *fields[name], key_map=key_map)
+
+    def number(name: str) -> float | None:
+        return _first_float(row, *fields[name], key_map=key_map)
+
+    obs_id = text("obs_id")
     station = MOUNTAIN_STATIONS.get(obs_id) if obs_id else None
     latitude, longitude = extract_coordinate(row)
     if latitude is None and longitude is None and station is not None:
         latitude, longitude = station.latitude, station.longitude
     return MountainWeather(
         obs_id=obs_id,
-        obs_name=first_text(row, "obsname", "obsName", "obs_name", "관측소명", key_map=key_map),
-        local_area=first_text(row, "localarea", "localArea", "local_area", "지역", key_map=key_map),
+        obs_name=text("obs_name"),
+        local_area=text("local_area"),
         region_name=station.region_name if station else None,
         elevation=station.elevation if station else None,
         latitude=latitude,
         longitude=longitude,
-        observed_at=parse_datetime(
-            first_text(row, "tm", "observedAt", "관측시간", key_map=key_map)
-        ),
-        temperature_10m=_first_float(row, "tm10m", "temperature10m", "기온10m", key_map=key_map),
-        temperature_2m=_first_float(row, "tm2m", "temperature2m", "기온2m", key_map=key_map),
-        humidity_10m=_first_float(row, "hm10m", "humidity10m", "습도10m", key_map=key_map),
-        humidity_2m=_first_float(row, "hm2m", "humidity2m", "습도2m", key_map=key_map),
-        pressure=_first_float(row, "pa", "pressure", "기압", key_map=key_map),
-        rainfall_tipping=_first_float(
-            row, "rn", "rainfallTipping", "전도식강우량", key_map=key_map
-        ),
-        rainfall_weight=_first_float(
-            row, "cprn", "rainfallWeight", "무게식강우량", key_map=key_map
-        ),
-        ground_temperature=_first_float(
-            row, "ts", "groundTemperature", "지면온도", key_map=key_map
-        ),
-        wind_direction_10m=_first_float(
-            row, "wd10m", "windDirection10m", "풍향10m", key_map=key_map
-        ),
-        wind_direction_10m_name=_none_if_dash(
-            first_text(row, "wd10mstr", "windDirection10mName", "풍향10m문자", key_map=key_map)
-        ),
-        wind_direction_2m=_first_float(row, "wd2m", "windDirection2m", "풍향2m", key_map=key_map),
-        wind_direction_2m_name=_none_if_dash(
-            first_text(row, "wd2mstr", "windDirection2mName", "풍향2m문자", key_map=key_map)
-        ),
-        wind_speed_10m=_first_float(row, "ws10m", "windSpeed10m", "풍속10m", key_map=key_map),
-        wind_speed_2m=_first_float(row, "ws2m", "windSpeed2m", "풍속2m", key_map=key_map),
+        observed_at=parse_datetime(text("observed_at")),
+        temperature_10m=number("temperature_10m"),
+        temperature_2m=number("temperature_2m"),
+        humidity_10m=number("humidity_10m"),
+        humidity_2m=number("humidity_2m"),
+        pressure=number("pressure"),
+        rainfall_tipping=number("rainfall_tipping"),
+        rainfall_weight=number("rainfall_weight"),
+        ground_temperature=number("ground_temperature"),
+        wind_direction_10m=number("wind_direction_10m"),
+        wind_direction_10m_name=_none_if_dash(text("wind_direction_10m_name")),
+        wind_direction_2m=number("wind_direction_2m"),
+        wind_direction_2m_name=_none_if_dash(text("wind_direction_2m_name")),
+        wind_speed_10m=number("wind_speed_10m"),
+        wind_speed_2m=number("wind_speed_2m"),
         raw=row,
     )
 
@@ -112,55 +273,29 @@ def parse_wildfire_risk_forecast(
     if scope not in {"national", "sido", "sigungu"}:
         raise ValueError(f"unsupported wildfire risk scope: {scope!r}")
     key_map = _lower_key_map(row)
-    if scope == "sigungu":
-        region_code = first_text(
-            row,
-            "sigucode",
-            "sigunguCode",
-            "시군구코드",
-            "regioncode",
-            "regionCode",
-            "지역코드",
-            key_map=key_map,
-        )
-        region_name = first_text(
-            row,
-            "sigun",
-            "sigunguName",
-            "regionName",
-            "시군구명",
-            "doname",
-            "시도명",
-            key_map=key_map,
-        )
-    else:
-        region_code = first_text(
-            row, "regioncode", "regionCode", "지역코드", "sigucode", key_map=key_map
-        )
-        region_name = first_text(
-            row, "doname", "regionName", "시도명", "sigun", "시군구명", key_map=key_map
-        )
+    fields = WILDFIRE_FIELDS[scope]
+
+    def text(name: str) -> str | None:
+        return first_text(row, *fields[name], key_map=key_map)
+
+    def number(name: str) -> float | None:
+        return _first_float(row, *fields[name], key_map=key_map)
+
     return WildfireRiskForecast(
         scope=scope,
-        analysis_at=parse_datetime(
-            first_text(row, "analdate", "analysisAt", "분석일시", key_map=key_map)
-        ),
-        area=first_text(row, "area", "areaName", "지역", key_map=key_map),
-        region_code=region_code,
-        region_name=region_name,
-        upper_region_code=first_text(
-            row, "upplocalcd", "upperRegionCode", "상위지역코드", key_map=key_map
-        ),
-        d1=_first_float(row, "d1", key_map=key_map),
-        d2=_first_float(row, "d2", key_map=key_map),
-        d3=_first_float(row, "d3", key_map=key_map),
-        d4=_first_float(row, "d4", key_map=key_map),
-        maximum=_first_float(row, "maxi", "maximum", "max", key_map=key_map),
-        mean_average=_first_float(row, "meanavg", "meanAverage", "평균", key_map=key_map),
-        minimum=_first_float(row, "mini", "minimum", "min", key_map=key_map),
-        standard_deviation=_first_float(
-            row, "std", "standardDeviation", "표준편차", key_map=key_map
-        ),
+        analysis_at=parse_datetime(text("analysis_at")),
+        area=text("area"),
+        region_code=text("region_code"),
+        region_name=text("region_name"),
+        upper_region_code=text("upper_region_code"),
+        d1=number("d1"),
+        d2=number("d2"),
+        d3=number("d3"),
+        d4=number("d4"),
+        maximum=number("maximum"),
+        mean_average=number("mean_average"),
+        minimum=number("minimum"),
+        standard_deviation=number("standard_deviation"),
         raw=row,
     )
 
@@ -169,19 +304,24 @@ def parse_forest_dust_measurement(row: dict[str, Any]) -> ForestDustMeasurement:
     """청정넷(AICAN) 측정데이터 row를 typed 모델로 파싱한다."""
 
     key_map = _lower_key_map(row)
+    fields = DUST_MEASUREMENT_FIELDS
+
+    def number(name: str) -> float | None:
+        return _first_float(row, *fields[name], key_map=key_map)
+
     return ForestDustMeasurement(
-        station_code=first_text(row, "obsrr_tpcd", key_map=key_map),
-        observed_at=parse_datetime(first_text(row, "obsrt_dtm", key_map=key_map)),
-        temperature=_first_float(row, "obsrt_tmprt", key_map=key_map),
-        humidity=_first_float(row, "obsrt_hmdt", key_map=key_map),
-        wind_direction=_first_float(row, "obsrt_wndrc_val", key_map=key_map),
-        wind_speed=_first_float(row, "obsrt_ws", key_map=key_map),
-        pm10=_first_float(row, "obsrt_pm10_val", key_map=key_map),
-        pm25=_first_float(row, "obsrt_pm25_val", key_map=key_map),
-        pm01=_first_float(row, "obsrt_pm01_val", key_map=key_map),
-        avoc_pm10=_first_float(row, "avoc_obsrt_pm10_val", key_map=key_map),
-        avoc_pm25=_first_float(row, "avoc_obsrt_pm25_val", key_map=key_map),
-        avoc_pm01=_first_float(row, "avoc_obsrt_pm01_val", key_map=key_map),
+        station_code=first_text(row, *fields["station_code"], key_map=key_map),
+        observed_at=parse_datetime(first_text(row, *fields["observed_at"], key_map=key_map)),
+        temperature=number("temperature"),
+        humidity=number("humidity"),
+        wind_direction=number("wind_direction"),
+        wind_speed=number("wind_speed"),
+        pm10=number("pm10"),
+        pm25=number("pm25"),
+        pm01=number("pm01"),
+        avoc_pm10=number("avoc_pm10"),
+        avoc_pm25=number("avoc_pm25"),
+        avoc_pm01=number("avoc_pm01"),
         raw=row,
     )
 
@@ -196,18 +336,23 @@ def parse_forest_dust_station(row: dict[str, Any]) -> ForestDustStation:
     )
     address = extract_address(row, extra_keys=("obsrr_addr",))
     key_map = _lower_key_map(row)
+    fields = DUST_STATION_FIELDS
+
+    def text(name: str) -> str | None:
+        return first_text(row, *fields[name], key_map=key_map)
+
     return ForestDustStation(
-        station_name=first_text(row, "obsrr_nm", key_map=key_map),
-        station_code=first_text(row, "obsrr_tpcd", key_map=key_map),
-        station_group_code=first_text(row, "obsrr_group_cd", key_map=key_map),
-        description=first_text(row, "obsrr_dscrt", key_map=key_map),
+        station_name=text("station_name"),
+        station_code=text("station_code"),
+        station_group_code=text("station_group_code"),
+        description=text("description"),
         address=address,
-        installed_at=first_text(row, "obsrr_instl_dt", key_map=key_map),
-        equipment_name=first_text(row, "eqpmn_nm", key_map=key_map),
-        equipment_model=first_text(row, "eqpmn_model_nm", key_map=key_map),
-        equipment_maker=first_text(row, "eqpmn_mkr_nm", key_map=key_map),
-        equipment_reference_number=first_text(row, "obsrr_mdm_no", key_map=key_map),
-        elevation=_first_float(row, "obsrr_haslv", key_map=key_map),
+        installed_at=text("installed_at"),
+        equipment_name=text("equipment_name"),
+        equipment_model=text("equipment_model"),
+        equipment_maker=text("equipment_maker"),
+        equipment_reference_number=text("equipment_reference_number"),
+        elevation=_first_float(row, *fields["elevation"], key_map=key_map),
         latitude=latitude,
         longitude=longitude,
         raw=row,
@@ -218,22 +363,17 @@ def parse_landslide_forecast_issue(row: dict[str, Any]) -> LandslideForecastIssu
     """산사태 예보발령 API row를 typed 모델로 파싱한다."""
 
     key_map = _lower_key_map(row)
+    fields = LANDSLIDE_FORECAST_ISSUE_FIELDS
+
+    def text(name: str) -> str | None:
+        return first_text(row, *fields[name], key_map=key_map)
+
     return LandslideForecastIssue(
-        issue_kind_code=first_text(
-            row, "frcstIssuKindCd", "forecastIssueKindCode", key_map=key_map
-        ),
-        issue_kind_name=first_text(
-            row, "frcstIssuKindNm", "forecastIssueKindName", key_map=key_map
-        ),
-        issuing_institution=first_text(
-            row, "ocrnFrcstIssuInsttNm", "issuingInstitution", "발생예보발령기관명", key_map=key_map
-        ),
-        status=first_text(row, "frcstIssuStts", "status", "예보발령상태", key_map=key_map),
-        issued_at=parse_datetime(
-            first_text(
-                row, "frstFrcstIssuDt", "firstForecastIssueDate", "발령일시", key_map=key_map
-            )
-        ),
+        issue_kind_code=text("issue_kind_code"),
+        issue_kind_name=text("issue_kind_name"),
+        issuing_institution=text("issuing_institution"),
+        status=text("status"),
+        issued_at=parse_datetime(text("issued_at")),
         raw=row,
     )
 
@@ -265,24 +405,28 @@ def parse_standard_recreation_forest(row: dict[str, Any]) -> StandardRecreationF
     latitude, longitude = extract_coordinate(row)
     address = extract_address(row, extra_keys=("소재지도로명주소", "소재지지번주소"))
     key_map = _lower_key_map(row)
+    fields = STANDARD_RECREATION_FOREST_FIELDS
+
+    def text(name: str) -> str | None:
+        return first_text(row, *fields[name], key_map=key_map)
 
     return StandardRecreationForest(
-        name=first_text(row, "rcrfrstNm", "휴양림명", key_map=key_map),
-        sido_name=first_text(row, "ctprvnNm", "시도명", key_map=key_map),
-        forest_type=first_text(row, "rcrfrstType", "휴양림구분", key_map=key_map),
-        area=first_text(row, "rcrfrstFcltyAr", "휴양림면적", key_map=key_map),
-        capacity=first_text(row, "aceptncCo", "수용인원수", key_map=key_map),
-        entrance_fee=first_text(row, "admfee", "입장료", key_map=key_map),
-        accommodation_available=first_text(row, "stayngPosblYn", "숙박가능여부", key_map=key_map),
-        main_facilities=first_text(row, "mstrFclty", "주요시설명", key_map=key_map),
+        name=text("name"),
+        sido_name=text("sido_name"),
+        forest_type=text("forest_type"),
+        area=text("area"),
+        capacity=text("capacity"),
+        entrance_fee=text("entrance_fee"),
+        accommodation_available=text("accommodation_available"),
+        main_facilities=text("main_facilities"),
         address=address,
-        management_agency=first_text(row, "institutionNm", "관리기관명", key_map=key_map),
-        phone_number=first_text(row, "phoneNumber", "관리기관전화번호", key_map=key_map),
-        homepage_url=first_text(row, "homepageUrl", "홈페이지주소", key_map=key_map),
+        management_agency=text("management_agency"),
+        phone_number=text("phone_number"),
+        homepage_url=text("homepage_url"),
         latitude=latitude,
         longitude=longitude,
-        reference_date=first_text(row, "referenceDate", "데이터기준일자", key_map=key_map),
-        institution_code=first_text(row, "instt_code", "제공기관코드", key_map=key_map),
+        reference_date=text("reference_date"),
+        institution_code=text("institution_code"),
         raw=row,
     )
 
