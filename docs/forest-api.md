@@ -225,11 +225,18 @@ endpoint마다 "원천이 보내는 필드 → key 별칭"을 `krforest.parser.R
 - 원천이 빈 값을 key째 빼는 희소 필드(청정넷 관측소의 좌표·고도·설명·장비)와 일부 scope에만
   오는 필드(산불위험 상위지역코드)는 선언하지 않는다.
 - 선언 표는 2026-12-02 live 응답 page 1로 맞췄다(`tests/data/krforest_live_keys_2026-12-02.json`,
-  key 이름만). 전국휴양림표준데이터는 이 키로 403이라 data.go.kr 표준 명세(15013111)로 맞췄다 —
-  명세의 `rcrfrstAr`·`mainFcltyNm`·`telephoneNumber`를 종전 파서가 못 읽어 면적·주요시설·전화가
-  늘 None이었다(이번에 고침, 옛 이름도 계속 읽는다).
-- raw endpoint, 사방댐, 포인트 SHP(수목원 등 — forest.go.kr 다운로드 이력 POST 없이 표본을 못 떴다),
-  휴양림 파일 조합(`recreation_forests`)은 아직 검사하지 않는다.
+  key 이름만).
+- 표의 각 필드는 `SourceField(aliases, verified, source)`다. 실측 표본으로 확인한 필드(`verified=True`)가
+  사라지면 위 규칙대로 실패한다. 실측하지 못하고 명세·파서 별칭으로만 아는 필드(`verified=False`)는
+  사라져도 모드와 무관하게 경고만 낸다 — 전국휴양림표준데이터(로컬·prod 키 모두 403, data.go.kr 표준
+  명세 15013111 기준), 사방댐(403, 공개 명세에 출력 필드 없음), 포인트 SHP 4종(수목원·산림교육센터·
+  유아숲·전통마을숲 — forest.go.kr 다운로드 이력 POST 없이는 받을 수 없다). 검증된 필드가 함께
+  사라지면 예외 메시지에 `[미검증]` 표시로 같이 싣고 `unverified_fields`에 이름을 담는다. 미검증을
+  검증으로 올리는 절차(실측 GET → `tests/data` 표본 → 표를 `live(...)`로 변경 → 표본 시험에 추가)는
+  `krforest/_drift.py` 모듈 문서에 있다.
+- 전국휴양림표준데이터는 명세의 `rcrfrstAr`·`mainFcltyNm`·`telephoneNumber`를 먼저 읽는다. 종전
+  파서는 옛 이름만 읽어 면적·주요시설·전화가 늘 None이었다(옛 이름도 계속 읽는다).
+- raw endpoint와 휴양림 파일 조합(`recreation_forests`)은 검사하지 않는다.
 - 정상 코드인데 `totalCount>0`이고 body에 `items` key가 없으면 `ForestParseError(failure_kind="envelope")`.
 - 새 key가 생긴 것만으로는 실패하지 않는다.
 - 끄는 손잡이: `ForestClient(schema_drift="warn")`은 `krforest` logger 경고만 남긴다. 기본 `"raise"`.

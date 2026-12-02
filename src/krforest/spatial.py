@@ -13,8 +13,8 @@ from collections.abc import Collection, Iterator, Mapping
 from functools import lru_cache
 from typing import Any
 
-from ._convert import extract_address, strip_or_none, to_float_or_none
-from ._drift import FieldAliases, SchemaDriftMode, check_schema_drift
+from ._convert import ADDRESS_KEYS, extract_address, strip_or_none, to_float_or_none
+from ._drift import FieldAliases, SchemaDriftMode, check_schema_drift, live, unverified
 from .exceptions import ForestParseError
 from .models import FileDataset, ForestSpatialFeature, ForestSpatialPoint
 from .parser import first_text
@@ -73,13 +73,21 @@ _Y_KEYS = ("POINT_Y", "y", "Y", "latitude", "lat", "위도")
 # 근거: kor-travel-map docs/etl/hiking-course-etl.md 실측 — 등산로 ``MNTN_NM``·``PMNTN_SN``
 # 100%, 둘레길 ``Name``·``ID``. 노선 method(``forest_trail_file_features``·
 # ``dulle_trail_features``)만 이 표로 검사한다 — 같은 ZIP의 지점(Point) 레이어는 필드가 다르다.
+_ROUTE_SOURCE = "kor-travel-map docs/etl/hiking-course-etl.md 원천 파일 실측"
+_ROUTE_FIELDS = {"name": _NAME_KEYS, "source_id": _SOURCE_ID_KEYS}
 SPATIAL_FEATURE_SCHEMAS: dict[str, FieldAliases] = {
-    "PBD0000041": {"name": _NAME_KEYS, "source_id": _SOURCE_ID_KEYS},
-    "PBD0000031": {"name": _NAME_KEYS, "source_id": _SOURCE_ID_KEYS},
+    "PBD0000041": live(_ROUTE_FIELDS, _ROUTE_SOURCE),
+    "PBD0000031": live(_ROUTE_FIELDS, _ROUTE_SOURCE),
 }
-# 포인트 SHP(수목원·산림교육센터·유아숲·전통마을숲)는 아직 선언하지 않는다 — forest.go.kr
-# 파일은 다운로드 이력 POST를 거쳐야 받을 수 있어 2026-12-02 표본을 뜨지 않았다.
-SPATIAL_POINT_SCHEMAS: dict[str, FieldAliases] = {}
+# 포인트 SHP(수목원·산림교육센터·유아숲·전통마을숲)는 표본이 없다 — forest.go.kr 파일은
+# 다운로드 이력 POST(폼 제출)를 거쳐야 받을 수 있는데 그것이 허락되지 않았다. 파서 별칭으로
+# 이름·주소만 미검증(경고만)으로 선언한다. 승격 절차는 :mod:`krforest._drift` 참고.
+_POINT_GUESS = "파서 별칭(추정) — forest.go.kr 다운로드 이력 POST 없이 표본을 받을 수 없어 미실측"
+_POINT_FIELDS = {"name": _NAME_KEYS, "address": (*ADDRESS_KEYS, *_ADDRESS_KEYS)}
+SPATIAL_POINT_SCHEMAS: dict[str, FieldAliases] = {
+    data_go_id: unverified(_POINT_FIELDS, _POINT_GUESS)
+    for data_go_id in ("PBD0000180", "PBD0000221", "PBD0000220", "PBD0000077")
+}
 
 
 def forest_spatial_points(

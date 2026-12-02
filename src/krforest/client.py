@@ -14,7 +14,12 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from ._drift import SchemaDriftMode, check_schema_drift, validate_schema_drift_mode
+from ._drift import (
+    FieldAliases,
+    SchemaDriftMode,
+    check_schema_drift,
+    validate_schema_drift_mode,
+)
 from ._http import AsyncSessionLike, ForestHttp, ResponseLike
 from ._httpx import send_after_token
 from ._mountain_stations import mountain_stations
@@ -971,7 +976,7 @@ class FileDataNamespace:
         *,
         name: str | None = None,
         geometry_types: Collection[str] | None = None,
-        schema: Mapping[str, tuple[str, ...]] | None = None,
+        schema: FieldAliases | None = None,
     ) -> tuple[ForestSpatialFeature, ...]:
         dataset = file_dataset(data_go_id)
         data = await self.download(data_go_id)

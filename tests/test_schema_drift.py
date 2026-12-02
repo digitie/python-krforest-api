@@ -16,11 +16,13 @@ from typing import Any
 
 import pytest
 
+import krforest
 from krforest import ForestClient
-from krforest._drift import check_schema_drift
+from krforest._drift import SourceField, check_schema_drift
+from krforest.catalog import api_endpoints
 from krforest.exceptions import ForestParseError, ForestSchemaDriftError
 from krforest.parser import RESPONSE_SCHEMAS
-from krforest.spatial import SPATIAL_FEATURE_SCHEMAS
+from krforest.spatial import SPATIAL_FEATURE_SCHEMAS, SPATIAL_POINT_SCHEMAS
 
 from .conftest import FakeResponse, public_payload
 from .test_client import KOREA_2000_UNIFIED_WKT
@@ -29,6 +31,13 @@ LIVE: dict[str, Any] = json.loads(
     (Path(__file__).parent / "data" / "krforest_live_keys_2026-12-02.json").read_text("utf-8")
 )
 ENDPOINTS = sorted(key for key in LIVE if not key.startswith("_"))
+# 실측 표본이 있는 endpoint(검증) / 명세·추정으로만 아는 endpoint(미검증, 경고만).
+VERIFIED = sorted(
+    key for key, fields in RESPONSE_SCHEMAS.items() if all(f.verified for f in fields.values())
+)
+UNVERIFIED = sorted(
+    key for key, fields in RESPONSE_SCHEMAS.items() if not any(f.verified for f in fields.values())
+)
 
 CALLS: dict[str, Callable[[ForestClient], Awaitable[Any]]] = {
     "mountain_weather": lambda c: c.travel.mountain_weather(),
@@ -42,6 +51,7 @@ CALLS: dict[str, Callable[[ForestClient], Awaitable[Any]]] = {
         lambda c: c.travel.recreation_forest_reservations()
     ),
     "standard_recreation_forests": lambda c: c.travel.standard_recreation_forests(),
+    "erosion_control_dams": lambda c: c.safety.erosion_control_dams(),
 }
 
 
@@ -57,24 +67,42 @@ async def _call(fake_client_factory: Any, endpoint: str, items: Any, **kwargs: A
     return await CALLS[endpoint](client)
 
 
-def test_every_typed_endpoint_has_a_live_sample() -> None:
-    assert set(RESPONSE_SCHEMAS) == set(ENDPOINTS) == set(CALLS)
+def test_every_typed_endpoint_is_either_verified_or_unverified() -> None:
+    assert set(RESPONSE_SCHEMAS) == set(CALLS) == set(VERIFIED) | set(UNVERIFIED)
+    # 검증 endpoint는 모두 실측 표본이 있다. 미검증은 근거(source)를 적는다.
+    assert {key for key in VERIFIED} <= {
+        key for key in ENDPOINTS if LIVE[key]["source"] == "live"
+    }
+    assert set(UNVERIFIED) == {"standard_recreation_forests", "erosion_control_dams"}
+    for key in UNVERIFIED:
+        assert all("실측" in field.source for field in RESPONSE_SCHEMAS[key].values())
 
 
-@pytest.mark.parametrize("endpoint", ENDPOINTS)
-async def test_live_keys_pass(fake_client_factory: Any, endpoint: str) -> None:
-    page = await _call(fake_client_factory, endpoint, [_live_row(endpoint)])
+def _row_for(endpoint: str) -> dict[str, str]:
+    if endpoint in LIVE:
+        return _live_row(endpoint)
+    # 사방댐은 표본도 명세도 없다 — 파서 별칭 첫 이름으로 행을 만든다.
+    return {field.aliases[0]: "1" for field in RESPONSE_SCHEMAS[endpoint].values()}
+
+
+@pytest.mark.parametrize("endpoint", sorted(RESPONSE_SCHEMAS))
+async def test_sample_keys_pass(
+    fake_client_factory: Any, endpoint: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="krforest"):
+        page = await _call(fake_client_factory, endpoint, [_row_for(endpoint)])
     assert len(page.items) == 1
+    assert "schema drift" not in caplog.text
 
 
 @pytest.mark.parametrize(
     ("endpoint", "field"),
-    [(endpoint, field) for endpoint in ENDPOINTS for field in RESPONSE_SCHEMAS[endpoint]],
+    [(endpoint, field) for endpoint in VERIFIED for field in RESPONSE_SCHEMAS[endpoint]],
 )
 async def test_renamed_key_is_schema_drift(
     fake_client_factory: Any, endpoint: str, field: str
 ) -> None:
-    aliases = {alias.lower() for alias in RESPONSE_SCHEMAS[endpoint][field]}
+    aliases = {alias.lower() for alias in RESPONSE_SCHEMAS[endpoint][field].aliases}
     row = {
         (f"renamed_{key}" if key.lower() in aliases else key): value
         for key, value in _live_row(endpoint).items()
@@ -86,6 +114,49 @@ async def test_renamed_key_is_schema_drift(
     assert error.endpoint == endpoint
     assert error.failure_kind == "schema_drift"
     assert any(key.startswith("renamed_") for key in error.unmapped_keys)
+    assert error.unverified_fields == ()
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "field"),
+    [(endpoint, field) for endpoint in UNVERIFIED for field in RESPONSE_SCHEMAS[endpoint]],
+)
+async def test_renamed_unverified_key_only_warns(
+    fake_client_factory: Any, endpoint: str, field: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    # 명세·추정으로만 아는 필드는 명세가 틀렸을 수 있어 raise 모드에서도 경고만 낸다.
+    aliases = {alias.lower() for alias in RESPONSE_SCHEMAS[endpoint][field].aliases}
+    row = {
+        (f"renamed_{key}" if key.lower() in aliases else key): value
+        for key, value in _row_for(endpoint).items()
+    }
+    with caplog.at_level(logging.WARNING, logger="krforest"):
+        page = await _call(fake_client_factory, endpoint, [row])
+    assert len(page.items) == 1
+    assert f"{field}<-" in caplog.text
+    assert "[미검증]" in caplog.text
+
+
+def test_verified_and_unverified_missing_together_raises_with_tags() -> None:
+    schema = {
+        "name": SourceField(("nm",), True, "실측"),
+        "phone": SourceField(("tel",), False, "명세"),
+    }
+    with pytest.raises(ForestSchemaDriftError) as caught:
+        check_schema_drift("x", [{"other": "1"}], schema)
+    assert set(caught.value.missing_fields) == {"name", "phone"}
+    assert caught.value.unverified_fields == ("phone",)
+    assert "phone<-['tel'][미검증]" in str(caught.value)
+    assert "name<-['nm'];" in str(caught.value)
+
+
+def test_no_plain_http_data_go_kr_urls_remain() -> None:
+    # data.go.kr 평문 http는 응답 없이 멈춘다(https만 정상) — catalog·소스 어디에도 두지 않는다.
+    assert not [e.key for e in api_endpoints() if e.url.startswith("http://apis.data.go.kr")]
+    src = Path(krforest.__file__).parent
+    plain = "http://apis.data.go.kr"
+    offenders = [path.name for path in src.rglob("*.py") if plain in path.read_text("utf-8")]
+    assert offenders == []
 
 
 async def test_standard_recreation_forest_reads_spec_names(fake_client_factory: Any) -> None:
@@ -176,8 +247,9 @@ def test_invalid_mode_is_rejected() -> None:
 
 
 def test_check_schema_drift_messages_carry_no_values() -> None:
+    schema = {"name": SourceField(("nm",), True, "실측")}
     with pytest.raises(ForestSchemaDriftError) as caught:
-        check_schema_drift("x", [{"secretValueKey": "SENSITIVE"}], {"name": ("nm",)})
+        check_schema_drift("x", [{"secretValueKey": "SENSITIVE"}], schema)
     assert "SENSITIVE" not in str(caught.value)
     assert caught.value.unmapped_keys == ("secretValueKey",)
 
@@ -234,6 +306,58 @@ async def _trails(fake_client_factory: Any, archive: bytes, **kwargs: Any) -> An
 
 def test_spatial_schemas_cover_the_route_methods() -> None:
     assert set(SPATIAL_FEATURE_SCHEMAS) == {"PBD0000041", "PBD0000031"}
+    for schema in SPATIAL_FEATURE_SCHEMAS.values():
+        assert all(field.verified for field in schema.values())
+    # 포인트 SHP는 표본이 없어 전부 미검증(경고만)이다.
+    assert set(SPATIAL_POINT_SCHEMAS) == {"PBD0000180", "PBD0000221", "PBD0000220", "PBD0000077"}
+    for schema in SPATIAL_POINT_SCHEMAS.values():
+        assert not any(field.verified for field in schema.values())
+
+
+def _point_zip(tmp_path: Path, fields: dict[str, str]) -> bytes:
+    import shapefile
+
+    base = tmp_path / "points"
+    writer = shapefile.Writer(str(base), shapeType=shapefile.POINT, encoding="cp949")
+    for field in fields:
+        writer.field(field, "C", size=80)
+    writer.point(953901.165, 1952032.08)
+    writer.record(*fields.values())
+    writer.close()
+    base.with_suffix(".prj").write_text(KOREA_2000_UNIFIED_WKT, encoding="ascii")
+    suffixes = (".shp", ".shx", ".dbf", ".prj")
+    entries = {f"points{s}": base.with_suffix(s).read_bytes() for s in suffixes}
+    return _zip(entries, tmp_path, "points.zip")
+
+
+async def _arboretums(fake_client_factory: Any, archive: bytes) -> Any:
+    client, _session = fake_client_factory(
+        FakeResponse(text="<html>popup</html>"),
+        FakeResponse(status_code=302, text="moved"),
+        FakeResponse(content=archive),
+    )
+    return await client.travel.recreation_forest_arboretums()
+
+
+async def test_point_shp_with_parser_aliases_is_quiet(
+    fake_client_factory: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    archive = _point_zip(tmp_path, {"명칭": "국립수목원", "주소": "경기도 포천시"})
+    with caplog.at_level(logging.WARNING, logger="krforest"):
+        points = await _arboretums(fake_client_factory, archive)
+    assert points[0].name == "국립수목원"
+    assert "schema drift" not in caplog.text
+
+
+async def test_point_shp_without_name_field_only_warns(
+    fake_client_factory: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    archive = _point_zip(tmp_path, {"수목원명": "국립수목원", "소재지": "경기도 포천시"})
+    with caplog.at_level(logging.WARNING, logger="krforest"):
+        points = await _arboretums(fake_client_factory, archive)
+    assert points[0].name is None
+    assert "PBD0000180 schema drift" in caplog.text
+    assert "[미검증]" in caplog.text
 
 
 async def test_trail_layer_with_documented_fields_passes_next_to_a_point_layer(

@@ -14,6 +14,7 @@ from ._convert import (
     extract_coordinate,
     to_float_or_none,
 )
+from ._drift import FieldAliases, live, unverified
 from ._mountain_stations import MOUNTAIN_STATIONS
 from .models import (
     ErosionControlDam,
@@ -182,17 +183,27 @@ def _pick(fields: dict[str, tuple[str, ...]], *exclude: str) -> dict[str, tuple[
     return {name: aliases for name, aliases in fields.items() if name not in exclude}
 
 
-RESPONSE_SCHEMAS: dict[str, dict[str, tuple[str, ...]]] = {
+EROSION_CONTROL_DAM_FIELDS: dict[str, tuple[str, ...]] = {
+    "latitude": LATITUDE_KEYS,
+    "longitude": LONGITUDE_KEYS,
+}
+
+_STANDARD_SPEC = (
+    "data.go.kr 표준 명세 15013111(2026-12-02 확인) — 로컬·prod Map 키 모두 403이라 실측 없음"
+)
+_DAM_GUESS = "파서 별칭(추정) — 이 키로 403이고 공개 명세에 출력 필드가 없어 실측·명세 없음"
+
+RESPONSE_SCHEMAS: dict[str, FieldAliases] = {
     # 응답에 좌표·고도·지역명이 없다(정적 관측지점 표로 채운다) — 표의 필드는 전부 온다.
-    "mountain_weather": dict(MOUNTAIN_WEATHER_FIELDS),
+    "mountain_weather": live(MOUNTAIN_WEATHER_FIELDS),
     # 전국·시도 응답에는 상위지역코드가 없다(시군구만).
-    "wildfire_risk_forecast": _pick(WILDFIRE_FIELDS["national"], "upper_region_code"),
-    "wildfire_risk_forecast_sido": _pick(WILDFIRE_FIELDS["sido"], "upper_region_code"),
-    "wildfire_risk_forecast_sigungu": dict(WILDFIRE_FIELDS["sigungu"]),
-    "forest_dust_measurements": dict(DUST_MEASUREMENT_FIELDS),
+    "wildfire_risk_forecast": live(_pick(WILDFIRE_FIELDS["national"], "upper_region_code")),
+    "wildfire_risk_forecast_sido": live(_pick(WILDFIRE_FIELDS["sido"], "upper_region_code")),
+    "wildfire_risk_forecast_sigungu": live(WILDFIRE_FIELDS["sigungu"]),
+    "forest_dust_measurements": live(DUST_MEASUREMENT_FIELDS),
     # 관측소 응답은 빈 값을 key째 뺀다: 좌표 73/84·고도 53/84·설명 39/84·장비 82/84·
     # 관리번호 33/84행에만 있다(2026-12-02) — 한 page가 통째로 그런 행일 수 있어 검사하지 않는다.
-    "forest_dust_stations": _pick(
+    "forest_dust_stations": live(_pick(
         DUST_STATION_FIELDS,
         "description",
         "equipment_name",
@@ -202,14 +213,16 @@ RESPONSE_SCHEMAS: dict[str, dict[str, tuple[str, ...]]] = {
         "elevation",
         "latitude",
         "longitude",
-    ),
-    "landslide_forecast_issues": dict(LANDSLIDE_FORECAST_ISSUE_FIELDS),
-    "national_recreation_forest_reservations": dict(RECREATION_FOREST_RESERVATION_FIELDS),
-    # 이 키로는 403(미등록)이라 live 응답을 못 떴다 — data.go.kr 표준 명세의 출력 필드로 맞췄다.
-    "standard_recreation_forests": dict(STANDARD_RECREATION_FOREST_FIELDS),
+    )),
+    "landslide_forecast_issues": live(LANDSLIDE_FORECAST_ISSUE_FIELDS),
+    "national_recreation_forest_reservations": live(RECREATION_FOREST_RESERVATION_FIELDS),
+    # 로컬 키·prod Map 키 모두 403(미등록)이라 live 응답을 못 떴다 — 표준 명세의 출력 필드로
+    # 맞추고 미검증(경고만)으로 둔다.
+    "standard_recreation_forests": unverified(STANDARD_RECREATION_FOREST_FIELDS, _STANDARD_SPEC),
+    "erosion_control_dams": unverified(EROSION_CONTROL_DAM_FIELDS, _DAM_GUESS),
 }
-"""``ForestClient``가 typed 모델로 파싱하는 endpoint별 선언 필드. raw endpoint와 사방댐
-(좌표만, 이 키로 403이라 미확인)은 검사하지 않는다."""
+"""``ForestClient``가 typed 모델로 파싱하는 endpoint별 선언 필드. raw endpoint는 key를 해석하지
+않으므로 검사하지 않는다. 미검증 필드를 검증으로 올리는 절차는 :mod:`krforest._drift` 참고."""
 
 
 def parse_mountain_weather(row: dict[str, Any]) -> MountainWeather:

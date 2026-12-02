@@ -12,6 +12,12 @@
   낸다. 종전엔 오류 없이 그 필드가 모든 행에서 None이었다. 값은 메시지에 싣지 않는다.
 - 정상 코드인데 `totalCount>0`이고 `items` key가 없으면 `ForestParseError(failure_kind="envelope")`.
 - `ForestClient(schema_drift="warn")`으로 경고만 남기게 낮출 수 있다(기본 `"raise"`).
+- 실측하지 못한 필드는 `verified=False`로 표시해 사라져도 경고만 낸다: 전국휴양림표준데이터(403,
+  표준 명세 기준), 사방댐(403), 포인트 SHP 4종(다운로드 이력 POST 없이 표본 불가). 함께 사라진 검증
+  필드가 있으면 예외 메시지에 `[미검증]`, 속성 `unverified_fields`로 싣는다. 승격 절차는
+  `krforest/_drift.py` 모듈 문서.
+- `apis.data.go.kr` endpoint URL을 전부 `https://`로 바꿨다(산불통계·과거산사태·산사태예측·임도
+  산사태·사방댐·휴양림 예약). data.go.kr 평문 http는 응답 없이 멈춘다.
 
 ### Fixed
 
