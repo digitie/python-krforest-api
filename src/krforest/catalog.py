@@ -120,7 +120,7 @@ API_ENDPOINTS: tuple[ApiEndpoint, ...] = (
         service="1400000/nationalRecreationForestReservationService",
         operation="nationalRecreationForestReservationList",
         url=(
-            "http://apis.data.go.kr/1400000/"
+            "https://apis.data.go.kr/1400000/"
             "nationalRecreationForestReservationService/"
             "nationalRecreationForestReservationList"
         ),
@@ -224,7 +224,7 @@ API_ENDPOINTS: tuple[ApiEndpoint, ...] = (
         provider="data.go.kr",
         service="1400000/forestStusService",
         operation="getfirestatsservice",
-        url="http://apis.data.go.kr/1400000/forestStusService/getfirestatsservice",
+        url="https://apis.data.go.kr/1400000/forestStusService/getfirestatsservice",
         detail_url=f"{DATA_GO_BASE}/3070842/openapi.do",
         description="산불 발생 위치, 일자, 시간, 원인 등 통계 정보를 조회한다.",
         notes="tripmate 키 기준 2026-05-08에 HTTP 403이 확인되어 live test는 승인 상태를 구분한다.",
@@ -239,7 +239,7 @@ API_ENDPOINTS: tuple[ApiEndpoint, ...] = (
         provider="data.go.kr",
         service="1400000/pastLndslInfoService",
         operation="pastLndslInfoList",
-        url="http://apis.data.go.kr/1400000/pastLndslInfoService/pastLndslInfoList",
+        url="https://apis.data.go.kr/1400000/pastLndslInfoService/pastLndslInfoList",
         detail_url=f"{DATA_GO_BASE}/15074816/openapi.do",
         description="산사태 재해연도, 재해명, 행정구역, 피해면적 기준 목록을 조회한다.",
         required_params=(),
@@ -253,7 +253,7 @@ API_ENDPOINTS: tuple[ApiEndpoint, ...] = (
         provider="data.go.kr",
         service="1400000/predictionInfoService",
         operation="predictionInfoList",
-        url="http://apis.data.go.kr/1400000/predictionInfoService/predictionInfoList",
+        url="https://apis.data.go.kr/1400000/predictionInfoService/predictionInfoList",
         detail_url=f"{DATA_GO_BASE}/15074800/openapi.do",
         description="시도·시군구 단위 산사태 예측정보와 예보코드를 조회한다.",
         required_params=(),
@@ -283,7 +283,7 @@ API_ENDPOINTS: tuple[ApiEndpoint, ...] = (
         provider="data.go.kr",
         service="1400000/roadsideLndslInfoService",
         operation="roadsideLndslInfoList",
-        url="http://apis.data.go.kr/1400000/roadsideLndslInfoService/roadsideLndslInfoList",
+        url="https://apis.data.go.kr/1400000/roadsideLndslInfoService/roadsideLndslInfoList",
         detail_url=f"{DATA_GO_BASE}/15074812/openapi.do",
         description="도로 인접 산사태 예방·복구 시설과 취약지역 정보를 조회한다.",
         required_params=(),
@@ -297,7 +297,7 @@ API_ENDPOINTS: tuple[ApiEndpoint, ...] = (
         provider="data.go.kr",
         service="1400000/ecndmInfoService",
         operation="ecndmInfoList",
-        url="http://apis.data.go.kr/1400000/ecndmInfoService/ecndmInfoList",
+        url="https://apis.data.go.kr/1400000/ecndmInfoService/ecndmInfoList",
         detail_url=f"{DATA_GO_BASE}/15074803/openapi.do",
         description="사방댐 관리번호, 관리주소, 좌표, 관리기관 정보를 조회한다.",
         required_params=(),

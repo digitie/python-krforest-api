@@ -4,6 +4,30 @@
 
 ## [Unreleased]
 
+### 형식 변경 감지 (2026-12-02)
+
+- typed 모델로 파싱하는 endpoint(산악기상·산불위험 3종·청정넷 2종·산사태 예보발령·휴양림 예약·
+  전국휴양림표준데이터)와 등산로·둘레길 SHP 레이어에서, 선언 필드의 원천 key 별칭이 응답 전체에서
+  하나도 없으면 `ForestSchemaDriftError`(`ForestParseError` 하위, `failure_kind="schema_drift"`)를
+  낸다. 종전엔 오류 없이 그 필드가 모든 행에서 None이었다. 값은 메시지에 싣지 않는다.
+- 정상 코드·`totalCount>0`인데 그 page 범위에 행이 0건이면(`items` key 없음·`"items": ""` 모두)
+  `ForestParseError(failure_kind="envelope")`. 마지막 page를 지난 빈 page는 정상, 산악기상 `obsid` 단건
+  조회의 상류 quirk(`totalCount=1`·빈 items)는 경고만.
+- 값 키는 응답 행 3개 이상일 때만 검사한다(식별 키는 항상). 모든 drift는 `krforest` logger에 남는다.
+- `ForestClient(schema_drift="warn")`으로 경고만 남기게 낮출 수 있다(기본 `"raise"`).
+- 실측하지 못한 필드는 `verified=False`로 표시해 사라져도 경고만 낸다: 전국휴양림표준데이터(403,
+  표준 명세 기준), 사방댐(403), 포인트 SHP 4종(다운로드 이력 POST 없이 표본 불가). 함께 사라진 검증
+  필드가 있으면 예외 메시지에 `[미검증]`, 속성 `unverified_fields`로 싣는다. 승격 절차는
+  `krforest/_drift.py` 모듈 문서.
+- `apis.data.go.kr` endpoint URL을 전부 `https://`로 바꿨다(산불통계·과거산사태·산사태예측·임도
+  산사태·사방댐·휴양림 예약). data.go.kr 평문 http는 응답 없이 멈춘다.
+
+### Fixed
+
+- 전국휴양림표준데이터: data.go.kr 표준 명세 이름 `rcrfrstAr`(면적)·`mainFcltyNm`(주요시설)·
+  `telephoneNumber`(전화)를 읽는다. 종전 파서는 `rcrfrstFcltyAr`·`mstrFclty`·`phoneNumber`만 읽어
+  `area`·`main_facilities`·`phone_number`가 늘 None이었다. 옛 이름도 계속 읽는다.
+
 ### TPS 제어 변경
 
 - 공통 `AsyncTokenBucket`으로 FIFO·취소·유한한 수치 검증·1 TPS 미만 설정을 지원한다.

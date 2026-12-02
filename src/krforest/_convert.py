@@ -42,6 +42,10 @@ _ADDRESS_KEYS: tuple[str, ...] = (
     "POFLC_NM",
     "DTADD",
 )
+# 형식 변경 검사가 파서와 같은 별칭을 보도록 공개 이름으로도 둔다.
+LATITUDE_KEYS = _LATITUDE_KEYS
+LONGITUDE_KEYS = _LONGITUDE_KEYS
+ADDRESS_KEYS = _ADDRESS_KEYS
 # 산림청·data.go.kr이 결측을 나타내는 sentinel 좌표값. 정확히 비교해도 안전한 값만 둔다.
 _MISSING_COORDINATE_VALUES: frozenset[float] = frozenset({-99.0, -999.0, 0.0})
 

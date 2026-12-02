@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Iterator, Mapping
@@ -14,6 +15,12 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from ._drift import (
+    FieldAliases,
+    SchemaDriftMode,
+    check_schema_drift,
+    validate_schema_drift_mode,
+)
 from ._http import AsyncSessionLike, ForestHttp, ResponseLike
 from ._httpx import send_after_token
 from ._mountain_stations import mountain_stations
@@ -56,6 +63,7 @@ from .models import (
     WildfireRiskForecast,
 )
 from .parser import (
+    RESPONSE_SCHEMAS,
     parse_erosion_control_dam,
     parse_forest_dust_measurement,
     parse_forest_dust_station,
@@ -74,14 +82,16 @@ from .processor import (
     csv_records,
 )
 from .spatial import (
-    archive_files as parse_archive_files,
-)
-from .spatial import (
+    SPATIAL_FEATURE_SCHEMAS,
     forest_spatial_features,
     forest_spatial_points,
 )
+from .spatial import (
+    archive_files as parse_archive_files,
+)
 
 T = TypeVar("T")
+_LOGGER = logging.getLogger("krforest")
 _ITER_PAGES_HARD_PAGE_CAP = 10_000
 
 
@@ -96,7 +106,14 @@ class ForestClient:
         max_rps: float | str | None = None,
         session: AsyncSessionLike | None = None,
         service_key_param: str = "ServiceKey",
+        schema_drift: SchemaDriftMode = "raise",
     ) -> None:
+        """``schema_drift``: 원천 응답의 선언 필드 key가 통째로 사라졌을 때의 처리.
+
+        기본 ``"raise"``는 :class:`~krforest.exceptions.ForestSchemaDriftError`,
+        ``"warn"``은 ``krforest`` logger 경고만 남기고 종전처럼 None 필드로 계속한다.
+        """
+        self.schema_drift: SchemaDriftMode = validate_schema_drift_mode(schema_drift)
         self.config = ForestConfig.from_env(
             api_key=api_key,
             timeout=timeout,
@@ -295,6 +312,7 @@ class ForestClient:
         parser: Callable[[dict[str, Any]], T],
         *,
         response_format: str | None = None,
+        empty_page_quirk: str | None = None,
     ) -> Page[T]:
         fmt = response_format or endpoint.response_format or (
             "json" if endpoint.provider == "data.go.kr" else "xml"
@@ -309,6 +327,28 @@ class ForestClient:
             response_type_param=endpoint.response_type_param,
             response_type_value=endpoint.response_type_value,
         )
+        requested_page_no = int(params["pageNo"]) if params and "pageNo" in params else 1
+        self._check_empty_page(
+            endpoint,
+            items=len(payload.items),
+            total_count=payload.total_count,
+            page_no=requested_page_no,
+            num_of_rows=(
+                int(params["numOfRows"])
+                if params and "numOfRows" in params
+                else payload.num_of_rows
+            ),
+            quirk=empty_page_quirk,
+        )
+        if model is not dict:
+            # typed 모델로 파싱하는 endpoint만 본다 — raw endpoint는 key를 해석하지 않는다.
+            check_schema_drift(
+                endpoint.key,
+                payload.items,
+                RESPONSE_SCHEMAS.get(endpoint.key, {}),
+                mode=self.schema_drift,
+                provider=endpoint.provider,
+            )
         parsed: list[T] = []
         for row in payload.items:
             try:
@@ -321,7 +361,6 @@ class ForestClient:
                     failure_kind="parse",
                     response=row,
                 ) from exc
-        requested_page_no = int(params["pageNo"]) if params and "pageNo" in params else 1
         requested_num_of_rows = (
             int(params["numOfRows"]) if params and "numOfRows" in params else max(len(parsed), 10)
         )
@@ -334,6 +373,54 @@ class ForestClient:
             header=payload.header,
             context=payload.context,
         )
+
+
+    def _check_empty_page(
+        self,
+        endpoint: ApiEndpoint,
+        *,
+        items: int,
+        total_count: int | None,
+        page_no: int,
+        num_of_rows: int | None,
+        quirk: str | None,
+    ) -> None:
+        """``totalCount>0``인데 이 page 범위에 있어야 할 행이 0건이면 envelope 변경이다.
+
+        data.go.kr는 형식이 바뀌거나 item 구조가 달라지면 ``"items": ""``를 ``totalCount``와 함께
+        준다 — 그대로 두면 빈 page가 성공이 되고 페이지 순회가 거기서 조용히 끝난다. 마지막 page를
+        지난 요청(``(pageNo-1)*numOfRows >= totalCount``)의 빈 page는 정상이다. 결과 없음(``03``)은
+        ``totalCount=0``이라 걸리지 않는다. 알려진 상류 quirk(``quirk``)와 ``schema_drift="warn"``은
+        경고만 남긴다.
+        """
+
+        if items or not total_count or total_count <= 0:
+            return
+        if num_of_rows and (page_no - 1) * num_of_rows >= total_count:
+            return
+        message = (
+            f"krforest {endpoint.key} envelope: totalCount={total_count} but page {page_no} "
+            f"(numOfRows={num_of_rows}) has no items"
+        )
+        if quirk is not None or self.schema_drift == "warn":
+            _LOGGER.warning("%s%s", message, f" — known upstream quirk: {quirk}" if quirk else "")
+            return
+        _LOGGER.error(message)
+        raise ForestParseError(
+            message,
+            provider=endpoint.provider,
+            endpoint=endpoint.operation,
+            failure_kind="envelope",
+        )
+
+
+# 산악기상 ``obsid`` 단건 조회는 2026-12-02 실측에서 목록의 40개 지점 전부가
+# ``totalCount=1``·``items: ""``를 돌려줬다(필터 없는 조회·``localArea`` 조회는 정상).
+# 상류 quirk라 실패시키지 않는다.
+MOUNTAIN_WEATHER_OBSID_QUIRK = (
+    "mountain_weather obsid filter returns totalCount=1 with empty items "
+    "(2026-12-02, 40/40 stations)"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -450,6 +537,7 @@ class TravelNamespace:
             _page_params(query, page_no=page_no, num_of_rows=num_of_rows),
             MountainWeather,
             parse_mountain_weather,
+            empty_page_quirk=MOUNTAIN_WEATHER_OBSID_QUIRK if "obsid" in query else None,
         )
 
     def mountain_weather_stations(self) -> tuple[MountainStation, ...]:
@@ -519,10 +607,11 @@ class TravelNamespace:
     ) -> tuple[ForestSpatialFeature, ...]:
         """산림청 등산로정보 ZIP을 공간 feature DTO로 반환한다."""
 
-        return await self._client.files.spatial_features(
+        return await self._client.files._spatial_features(
             "PBD0000041",
             name=name,
             geometry_types={"LineString", "MultiLineString"},
+            schema=SPATIAL_FEATURE_SCHEMAS["PBD0000041"],
         )
 
     async def dulle_trail_features(
@@ -532,10 +621,11 @@ class TravelNamespace:
     ) -> tuple[ForestSpatialFeature, ...]:
         """산림청 둘레길정보 ZIP을 공간 feature DTO로 반환한다."""
 
-        return await self._client.files.spatial_features(
+        return await self._client.files._spatial_features(
             "PBD0000031",
             name=name,
             geometry_types={"LineString", "MultiLineString"},
+            schema=SPATIAL_FEATURE_SCHEMAS["PBD0000031"],
         )
 
     async def forest_education_centers(
@@ -547,7 +637,13 @@ class TravelNamespace:
 
         dataset = file_dataset("PBD0000221")
         data = await self._client.files.download(dataset.data_go_id)
-        return await asyncio.to_thread(forest_spatial_points, data, dataset, name=name)
+        return await asyncio.to_thread(
+            forest_spatial_points,
+            data,
+            dataset,
+            name=name,
+            schema_drift=self._client.schema_drift,
+        )
 
     async def kid_forest_centers(
         self,
@@ -558,7 +654,13 @@ class TravelNamespace:
 
         dataset = file_dataset("PBD0000220")
         data = await self._client.files.download(dataset.data_go_id)
-        return await asyncio.to_thread(forest_spatial_points, data, dataset, name=name)
+        return await asyncio.to_thread(
+            forest_spatial_points,
+            data,
+            dataset,
+            name=name,
+            schema_drift=self._client.schema_drift,
+        )
 
     async def traditional_village_forests(
         self,
@@ -569,7 +671,13 @@ class TravelNamespace:
 
         dataset = file_dataset("PBD0000077")
         data = await self._client.files.download(dataset.data_go_id)
-        return await asyncio.to_thread(forest_spatial_points, data, dataset, name=name)
+        return await asyncio.to_thread(
+            forest_spatial_points,
+            data,
+            dataset,
+            name=name,
+            schema_drift=self._client.schema_drift,
+        )
 
     async def recreation_forest_arboretums(
         self,
@@ -580,7 +688,13 @@ class TravelNamespace:
 
         dataset = file_dataset("PBD0000180")
         data = await self._client.files.download(dataset.data_go_id)
-        return await asyncio.to_thread(forest_spatial_points, data, dataset, name=name)
+        return await asyncio.to_thread(
+            forest_spatial_points,
+            data,
+            dataset,
+            name=name,
+            schema_drift=self._client.schema_drift,
+        )
 
     async def recreation_forests(
         self,
@@ -916,6 +1030,18 @@ class FileDataNamespace:
         aggregate route archive에서 Point 레코드를 제외할 때 사용한다.
         """
 
+        return await self._spatial_features(
+            data_go_id, name=name, geometry_types=geometry_types
+        )
+
+    async def _spatial_features(
+        self,
+        data_go_id: str,
+        *,
+        name: str | None = None,
+        geometry_types: Collection[str] | None = None,
+        schema: FieldAliases | None = None,
+    ) -> tuple[ForestSpatialFeature, ...]:
         dataset = file_dataset(data_go_id)
         data = await self.download(data_go_id)
         return await asyncio.to_thread(
@@ -924,6 +1050,8 @@ class FileDataNamespace:
             dataset,
             name=name,
             geometry_types=geometry_types,
+            schema=schema,
+            schema_drift=self._client.schema_drift,
         )
 
 

@@ -13,7 +13,8 @@ from collections.abc import Collection, Iterator, Mapping
 from functools import lru_cache
 from typing import Any
 
-from ._convert import extract_address, strip_or_none, to_float_or_none
+from ._convert import ADDRESS_KEYS, extract_address, strip_or_none, to_float_or_none
+from ._drift import FieldAliases, SchemaDriftMode, check_schema_drift, live, unverified
 from .exceptions import ForestParseError
 from .models import FileDataset, ForestSpatialFeature, ForestSpatialPoint
 from .parser import first_text
@@ -67,16 +68,46 @@ _REGION_NAME_KEYS = ("region_name", "지역", "EMD_NM", "EMNDN_NM", "읍면동�
 _X_KEYS = ("POINT_X", "x", "X", "longitude", "lon", "경도")
 _Y_KEYS = ("POINT_Y", "y", "Y", "latitude", "lat", "위도")
 
+# SHP 노선 레이어가 원천에서 받는다고 선언한 필드(DBF 필드명 기준, 대소문자 무시).
+# 이름·자연키가 사라지면 이름 없는 feature와 geometry hash id가 조용히 나간다.
+# 근거: kor-travel-map docs/etl/hiking-course-etl.md 실측 — 등산로 ``MNTN_NM``·``PMNTN_SN``
+# 100%, 둘레길 ``Name``·``ID``. 노선 method(``forest_trail_file_features``·
+# ``dulle_trail_features``)만 이 표로 검사한다 — 같은 ZIP의 지점(Point) 레이어는 필드가 다르다.
+_ROUTE_SOURCE = "kor-travel-map docs/etl/hiking-course-etl.md 원천 파일 실측"
+_ROUTE_FIELDS = {"name": _NAME_KEYS, "source_id": _SOURCE_ID_KEYS}
+SPATIAL_FEATURE_SCHEMAS: dict[str, FieldAliases] = {
+    "PBD0000041": live(_ROUTE_FIELDS, _ROUTE_SOURCE, identity=_ROUTE_FIELDS),
+    "PBD0000031": live(_ROUTE_FIELDS, _ROUTE_SOURCE, identity=_ROUTE_FIELDS),
+}
+# 포인트 SHP(수목원·산림교육센터·유아숲·전통마을숲)는 표본이 없다 — forest.go.kr 파일은
+# 다운로드 이력 POST(폼 제출)를 거쳐야 받을 수 있는데 그것이 허락되지 않았다. 파서 별칭으로
+# 이름·주소만 미검증(경고만)으로 선언한다. 승격 절차는 :mod:`krforest._drift` 참고.
+_POINT_GUESS = "파서 별칭(추정) — forest.go.kr 다운로드 이력 POST 없이 표본을 받을 수 없어 미실측"
+_POINT_FIELDS = {"name": _NAME_KEYS, "address": (*ADDRESS_KEYS, *_ADDRESS_KEYS)}
+SPATIAL_POINT_SCHEMAS: dict[str, FieldAliases] = {
+    data_go_id: unverified(_POINT_FIELDS, _POINT_GUESS, identity=("name",))
+    for data_go_id in ("PBD0000180", "PBD0000221", "PBD0000220", "PBD0000077")
+}
+
 
 def forest_spatial_points(
     data: bytes,
     dataset: FileDataset,
     *,
     name: str | None = None,
+    schema_drift: SchemaDriftMode = "raise",
 ) -> tuple[ForestSpatialPoint, ...]:
     """SHP ZIP bytes를 `ForestSpatialPoint` 튜플로 변환한다."""
 
     reader, prj_text = _open_reader(data)
+    check_schema_drift(
+        dataset.data_go_id,
+        [_field_names(reader)] if reader.numRecords else [],
+        SPATIAL_POINT_SCHEMAS.get(dataset.data_go_id, {}),
+        mode=schema_drift,
+        provider=dataset.provider,
+        row_count=reader.numRecords,
+    )
     transformer = _coordinate_transformer(prj_text)
     name_filter = strip_or_none(name)
     points: list[ForestSpatialPoint] = []
@@ -122,8 +153,14 @@ def forest_spatial_features(
     *,
     name: str | None = None,
     geometry_types: Collection[str] | None = None,
+    schema: FieldAliases | None = None,
+    schema_drift: SchemaDriftMode = "raise",
 ) -> tuple[ForestSpatialFeature, ...]:
-    """SHP/GeoJSON/GPX ZIP bytes를 지도 앱에서 쓰기 쉬운 피처 tuple로 변환한다."""
+    """SHP/GeoJSON/GPX ZIP bytes를 지도 앱에서 쓰기 쉬운 피처 tuple로 변환한다.
+
+    ``schema``를 주면 ``geometry_types``를 통과한 행이 하나라도 있는 SHP 레이어마다 DBF
+    필드명으로 형식 변경을 검사한다(:func:`krforest._drift.check_schema_drift`).
+    """
 
     archive = _open_archive(data)
     name_filter = strip_or_none(name)
@@ -133,15 +170,17 @@ def forest_spatial_features(
 
     for reader, prj_text, source_file, layer_name in _open_readers_from_archive(archive):
         transformer = _coordinate_transformer(prj_text)
+        layer_rows = 0
         for shape_record in reader.iterShapeRecords():
+            shape_geometry_type = _shape_geometry_type(shape_record.shape)
+            if geometry_type_filter is not None and shape_geometry_type not in geometry_type_filter:
+                continue
+            layer_rows += 1
             raw = _clean_record(shape_record.record.as_dict())
             feature_name = _feature_name(raw)
             if name_filter is not None and name_filter not in (feature_name or ""):
                 continue
 
-            shape_geometry_type = _shape_geometry_type(shape_record.shape)
-            if geometry_type_filter is not None and shape_geometry_type not in geometry_type_filter:
-                continue
             geometry = _shape_geometry(shape_record.shape, transformer)
             source_id = _feature_source_id(raw, source_file, geometry)
             if source_id in seen_source_ids:
@@ -163,6 +202,16 @@ def forest_spatial_features(
                     longitude=longitude,
                     raw=raw,
                 )
+            )
+        if schema:
+            # DBF의 모든 행은 같은 필드를 갖는다 — 레이어(=응답 한 벌)마다 한 번 본다.
+            check_schema_drift(
+                f"{dataset.data_go_id}:{source_file}",
+                [_field_names(reader)] if layer_rows else [],
+                schema,
+                mode=schema_drift,
+                provider=dataset.provider,
+                row_count=layer_rows,
             )
 
     for source_file, payload in _geojson_members(archive):
@@ -391,6 +440,12 @@ def _open_readers_from_archive(
         finally:
             nested.close()
     return tuple(readers)
+
+
+def _field_names(reader: Any) -> list[str]:
+    """DBF 필드명(삭제 flag 제외). 값이 빈 필드도 key로 센다 — ``_clean_record``와 다르다."""
+
+    return [str(field[0]).strip() for field in reader.fields[1:]]
 
 
 def _feature_name(raw: Mapping[str, Any]) -> str | None:

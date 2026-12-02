@@ -211,6 +211,42 @@ Notes:
 폐쇄·통행 가능 여부를 실시간으로 보장하지 않으므로 이 모델에 운영 상태를 만들어내지
 않는다.
 
+## 형식 변경 감지 (2026-12-02)
+
+파서는 원천 key가 없으면 그 필드를 None으로 둔다. 원천이 필드 이름을 바꾸면 오류 없이 모든
+행이 비게 되므로(python-krex-api#22 휴게소 표준데이터 사고와 같은 부류), typed 모델로 파싱하는
+endpoint마다 "원천이 보내는 필드 → key 별칭"을 `krforest.parser.RESPONSE_SCHEMAS`에, 노선 SHP는
+`krforest.spatial.SPATIAL_FEATURE_SCHEMAS`에 선언한다(파서가 같은 표를 읽는다). 응답 page(SHP는
+레이어)의 **모든 행에서** 어떤 선언 필드의 별칭이 하나도 없으면 `ForestSchemaDriftError`
+(`ForestParseError` 하위, `failure_kind="schema_drift"`)를 낸다. 예외에는 endpoint, 사라진 필드와
+별칭(`missing_fields`), 별칭에 안 맞는 key 최대 10개(`unmapped_keys`)만 싣고 값은 싣지 않는다.
+
+- 값이 빈 key(`""`·null)는 있는 것으로 본다. 일부 행에만 key가 없는 것도 정상이다.
+- 원천이 빈 값을 key째 빼는 희소 필드(청정넷 관측소의 좌표·고도·설명·장비)와 일부 scope에만
+  오는 필드(산불위험 상위지역코드)는 선언하지 않는다.
+- 선언 표는 2026-12-02 live 응답 page 1로 맞췄다(`tests/data/krforest_live_keys_2026-12-02.json`,
+  key 이름만).
+- 표의 각 필드는 `SourceField(aliases, verified, source)`다. 실측 표본으로 확인한 필드(`verified=True`)가
+  사라지면 위 규칙대로 실패한다. 실측하지 못하고 명세·파서 별칭으로만 아는 필드(`verified=False`)는
+  사라져도 모드와 무관하게 경고만 낸다 — 전국휴양림표준데이터(로컬·prod 키 모두 403, data.go.kr 표준
+  명세 15013111 기준), 사방댐(403, 공개 명세에 출력 필드 없음), 포인트 SHP 4종(수목원·산림교육센터·
+  유아숲·전통마을숲 — forest.go.kr 다운로드 이력 POST 없이는 받을 수 없다). 검증된 필드가 함께
+  사라지면 예외 메시지에 `[미검증]` 표시로 같이 싣고 `unverified_fields`에 이름을 담는다. 미검증을
+  검증으로 올리는 절차(실측 GET → `tests/data` 표본 → 표를 `live(...)`로 변경 → 표본 시험에 추가)는
+  `krforest/_drift.py` 모듈 문서에 있다.
+- 전국휴양림표준데이터는 명세의 `rcrfrstAr`·`mainFcltyNm`·`telephoneNumber`를 먼저 읽는다. 종전
+  파서는 옛 이름만 읽어 면적·주요시설·전화가 늘 None이었다(옛 이름도 계속 읽는다).
+- raw endpoint와 휴양림 파일 조합(`recreation_forests`)은 검사하지 않는다.
+- 식별 키(id·이름·시각)는 행 수와 무관하게 보고, 값 키(측정값 등)는 응답 행이 3개 이상일 때만 본다 —
+  청정넷 1행 page는 빈 측정값 key를 뺀다(실측). SHP는 DBF 필드 목록과 레이어 실제 행 수로 본다.
+- envelope: 정상 코드·`totalCount>0`인데 그 page 범위(`(pageNo-1)*numOfRows < totalCount`)에 행이 0건이면
+  (`"items": ""` 실측 형태 포함) `ForestParseError(failure_kind="envelope")`. 마지막 page를 지난 빈 page는
+  정상이다. 알려진 상류 quirk: 산악기상 `obsid` 단건 조회는 2026-12-02 실측 40/40 지점이
+  `totalCount=1`·`items: ""`라 경고만 남긴다(`MOUNTAIN_WEATHER_OBSID_QUIRK`).
+- 모든 drift·envelope 경고와 예외는 `krforest` logger에 필드·key 이름만으로 남는다(값 없음).
+- 새 key가 생긴 것만으로는 실패하지 않는다.
+- 끄는 손잡이: `ForestClient(schema_drift="warn")`은 `krforest` logger 경고만 남긴다. 기본 `"raise"`.
+
 ## Exclusions
 
 Excluded examples include pure biology/specimen catalogs, forestry economics,
