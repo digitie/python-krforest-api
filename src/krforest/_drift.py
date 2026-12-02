@@ -16,6 +16,15 @@
   클라이언트 모드와 무관하게 ``krforest`` logger 경고만 낸다. 검증된 필드가 함께 사라지면 예외
   메시지에 ``[미검증]`` 표시로 같이 싣고 ``unverified_fields``에 이름을 담는다.
 
+## 식별 키와 값 키
+
+``identity=True``인 필드(id·이름·시각처럼 행마다 반드시 오는 key)는 행 수와 무관하게 본다. 나머지
+값 키는 원천이 빈 값을 key째 빼기도 하므로(청정넷 1행 page에서 측정값 key가 빠진다) 응답 행이
+:data:`MIN_ROWS_FOR_VALUE_KEYS`개 이상일 때만 본다. SHP처럼 key가 행이 아니라 레이어 필드 목록에서
+오면 ``row_count``로 실제 행 수를 넘긴다.
+
+모든 drift(경고·예외 모두)는 ``krforest`` logger에 필드·key 이름만으로 남는다(값 없음).
+
 미검증 필드를 검증으로 올리는 법:
 
 1. 그 endpoint가 등록된 키로 읽기 전용 GET을 한두 번 해 실제 응답을 뜬다(키는 출력하지 않는다).
@@ -38,6 +47,7 @@ SchemaDriftMode = Literal["raise", "warn"]
 SCHEMA_DRIFT_MODES: tuple[SchemaDriftMode, ...] = ("raise", "warn")
 
 LIVE_2026_12_02 = "2026-12-02 live 응답 page 1 실측"
+MIN_ROWS_FOR_VALUE_KEYS = 3
 
 _LOGGER = logging.getLogger("krforest")
 _MAX_UNMAPPED_KEYS = 10
@@ -50,6 +60,7 @@ class SourceField:
     aliases: tuple[str, ...]
     verified: bool
     source: str
+    identity: bool = False
 
 
 FieldAliases = Mapping[str, SourceField]
@@ -57,17 +68,34 @@ FieldAliases = Mapping[str, SourceField]
 
 
 def live(
-    fields: Mapping[str, tuple[str, ...]], source: str = LIVE_2026_12_02
+    fields: Mapping[str, tuple[str, ...]],
+    source: str = LIVE_2026_12_02,
+    *,
+    identity: Iterable[str] = (),
 ) -> dict[str, SourceField]:
-    """실측 표본으로 확인한 필드 표."""
+    """실측 표본으로 확인한 필드 표. ``identity``는 행마다 반드시 오는 필드 이름이다."""
 
-    return {name: SourceField(aliases, True, source) for name, aliases in fields.items()}
+    return _table(fields, True, source, identity)
 
 
-def unverified(fields: Mapping[str, tuple[str, ...]], source: str) -> dict[str, SourceField]:
+def unverified(
+    fields: Mapping[str, tuple[str, ...]], source: str, *, identity: Iterable[str] = ()
+) -> dict[str, SourceField]:
     """명세·추정으로만 아는 필드 표(사라져도 경고만)."""
 
-    return {name: SourceField(aliases, False, source) for name, aliases in fields.items()}
+    return _table(fields, False, source, identity)
+
+
+def _table(
+    fields: Mapping[str, tuple[str, ...]], verified: bool, source: str, identity: Iterable[str]
+) -> dict[str, SourceField]:
+    ids = set(identity)
+    if ids - set(fields):
+        raise ValueError(f"identity fields not in table: {sorted(ids - set(fields))}")
+    return {
+        name: SourceField(aliases, verified, source, name in ids)
+        for name, aliases in fields.items()
+    }
 
 
 def validate_schema_drift_mode(mode: str) -> SchemaDriftMode:
@@ -85,6 +113,7 @@ def check_schema_drift(
     *,
     mode: SchemaDriftMode = "raise",
     provider: str | None = None,
+    row_count: int | None = None,
 ) -> None:
     """한 응답의 행별 key 집합에서 선언 필드의 별칭이 모두 사라졌는지 본다.
 
@@ -100,13 +129,17 @@ def check_schema_drift(
         rows += 1
         for key in key_set:
             keys.setdefault(str(key))
+    if row_count is not None and rows:
+        rows = row_count
     if not rows or not schema:
         return
+    check_values = rows >= MIN_ROWS_FOR_VALUE_KEYS
     lowered = {key.lower() for key in keys}
     missing = {
         field: spec.aliases
         for field, spec in schema.items()
-        if not any(alias.lower() in lowered for alias in spec.aliases)
+        if (check_values or spec.identity)
+        and not any(alias.lower() in lowered for alias in spec.aliases)
     }
     if not missing:
         return
@@ -124,6 +157,7 @@ def check_schema_drift(
     if mode == "warn" or len(unverified_fields) == len(missing):
         _LOGGER.warning(message)
         return
+    _LOGGER.error(message)
     raise ForestSchemaDriftError(
         message,
         provider=provider,

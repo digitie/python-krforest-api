@@ -76,8 +76,8 @@ _Y_KEYS = ("POINT_Y", "y", "Y", "latitude", "lat", "위도")
 _ROUTE_SOURCE = "kor-travel-map docs/etl/hiking-course-etl.md 원천 파일 실측"
 _ROUTE_FIELDS = {"name": _NAME_KEYS, "source_id": _SOURCE_ID_KEYS}
 SPATIAL_FEATURE_SCHEMAS: dict[str, FieldAliases] = {
-    "PBD0000041": live(_ROUTE_FIELDS, _ROUTE_SOURCE),
-    "PBD0000031": live(_ROUTE_FIELDS, _ROUTE_SOURCE),
+    "PBD0000041": live(_ROUTE_FIELDS, _ROUTE_SOURCE, identity=_ROUTE_FIELDS),
+    "PBD0000031": live(_ROUTE_FIELDS, _ROUTE_SOURCE, identity=_ROUTE_FIELDS),
 }
 # 포인트 SHP(수목원·산림교육센터·유아숲·전통마을숲)는 표본이 없다 — forest.go.kr 파일은
 # 다운로드 이력 POST(폼 제출)를 거쳐야 받을 수 있는데 그것이 허락되지 않았다. 파서 별칭으로
@@ -85,7 +85,7 @@ SPATIAL_FEATURE_SCHEMAS: dict[str, FieldAliases] = {
 _POINT_GUESS = "파서 별칭(추정) — forest.go.kr 다운로드 이력 POST 없이 표본을 받을 수 없어 미실측"
 _POINT_FIELDS = {"name": _NAME_KEYS, "address": (*ADDRESS_KEYS, *_ADDRESS_KEYS)}
 SPATIAL_POINT_SCHEMAS: dict[str, FieldAliases] = {
-    data_go_id: unverified(_POINT_FIELDS, _POINT_GUESS)
+    data_go_id: unverified(_POINT_FIELDS, _POINT_GUESS, identity=("name",))
     for data_go_id in ("PBD0000180", "PBD0000221", "PBD0000220", "PBD0000077")
 }
 
@@ -106,6 +106,7 @@ def forest_spatial_points(
         SPATIAL_POINT_SCHEMAS.get(dataset.data_go_id, {}),
         mode=schema_drift,
         provider=dataset.provider,
+        row_count=reader.numRecords,
     )
     transformer = _coordinate_transformer(prj_text)
     name_filter = strip_or_none(name)
@@ -210,6 +211,7 @@ def forest_spatial_features(
                 schema,
                 mode=schema_drift,
                 provider=dataset.provider,
+                row_count=layer_rows,
             )
 
     for source_file, payload in _geojson_members(archive):

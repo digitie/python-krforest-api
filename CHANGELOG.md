@@ -10,7 +10,10 @@
   전국휴양림표준데이터)와 등산로·둘레길 SHP 레이어에서, 선언 필드의 원천 key 별칭이 응답 전체에서
   하나도 없으면 `ForestSchemaDriftError`(`ForestParseError` 하위, `failure_kind="schema_drift"`)를
   낸다. 종전엔 오류 없이 그 필드가 모든 행에서 None이었다. 값은 메시지에 싣지 않는다.
-- 정상 코드인데 `totalCount>0`이고 `items` key가 없으면 `ForestParseError(failure_kind="envelope")`.
+- 정상 코드·`totalCount>0`인데 그 page 범위에 행이 0건이면(`items` key 없음·`"items": ""` 모두)
+  `ForestParseError(failure_kind="envelope")`. 마지막 page를 지난 빈 page는 정상, 산악기상 `obsid` 단건
+  조회의 상류 quirk(`totalCount=1`·빈 items)는 경고만.
+- 값 키는 응답 행 3개 이상일 때만 검사한다(식별 키는 항상). 모든 drift는 `krforest` logger에 남는다.
 - `ForestClient(schema_drift="warn")`으로 경고만 남기게 낮출 수 있다(기본 `"raise"`).
 - 실측하지 못한 필드는 `verified=False`로 표시해 사라져도 경고만 낸다: 전국휴양림표준데이터(403,
   표준 명세 기준), 사방댐(403), 포인트 SHP 4종(다운로드 이력 POST 없이 표본 불가). 함께 사라진 검증

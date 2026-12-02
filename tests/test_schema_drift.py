@@ -108,7 +108,7 @@ async def test_renamed_key_is_schema_drift(
         for key, value in _live_row(endpoint).items()
     }
     with pytest.raises(ForestSchemaDriftError) as caught:
-        await _call(fake_client_factory, endpoint, [row, row])
+        await _call(fake_client_factory, endpoint, [row, row, row])
     error = caught.value
     assert field in error.missing_fields
     assert error.endpoint == endpoint
@@ -131,16 +131,16 @@ async def test_renamed_unverified_key_only_warns(
         for key, value in _row_for(endpoint).items()
     }
     with caplog.at_level(logging.WARNING, logger="krforest"):
-        page = await _call(fake_client_factory, endpoint, [row])
-    assert len(page.items) == 1
+        page = await _call(fake_client_factory, endpoint, [row, row, row])
+    assert len(page.items) == 3
     assert f"{field}<-" in caplog.text
     assert "[미검증]" in caplog.text
 
 
 def test_verified_and_unverified_missing_together_raises_with_tags() -> None:
     schema = {
-        "name": SourceField(("nm",), True, "실측"),
-        "phone": SourceField(("tel",), False, "명세"),
+        "name": SourceField(("nm",), True, "실측", identity=True),
+        "phone": SourceField(("tel",), False, "명세", identity=True),
     }
     with pytest.raises(ForestSchemaDriftError) as caught:
         check_schema_drift("x", [{"other": "1"}], schema)
@@ -211,7 +211,7 @@ async def test_warn_mode_logs_and_keeps_none(
     }
     with caplog.at_level(logging.WARNING, logger="krforest"):
         page = await _call(
-            fake_client_factory, "landslide_forecast_issues", [row], schema_drift="warn"
+            fake_client_factory, "landslide_forecast_issues", [row, row, row], schema_drift="warn"
         )
     assert page.items[0].status is None
     assert "landslide_forecast_issues schema drift" in caplog.text
@@ -247,7 +247,7 @@ def test_invalid_mode_is_rejected() -> None:
 
 
 def test_check_schema_drift_messages_carry_no_values() -> None:
-    schema = {"name": SourceField(("nm",), True, "실측")}
+    schema = {"name": SourceField(("nm",), True, "실측", identity=True)}
     with pytest.raises(ForestSchemaDriftError) as caught:
         check_schema_drift("x", [{"secretValueKey": "SENSITIVE"}], schema)
     assert "SENSITIVE" not in str(caught.value)
@@ -392,3 +392,64 @@ async def test_trail_layer_with_empty_name_values_is_not_drift(
     entries = _line_layer(tmp_path, "trail", {"MNTN_NM": "", "PMNTN_SN": "1"})
     features = await _trails(fake_client_factory, _zip(entries, tmp_path, "c.zip"))
     assert features[0].name is None
+
+
+# --- 적대 리뷰 반영(2026-12-02) ---------------------------------------------
+
+
+async def test_real_empty_items_shape_with_declared_total_is_an_envelope_error(
+    fake_client_factory: Any,
+) -> None:
+    # data.go.kr 실제 형태: 정상 코드, totalCount>0, "items": "".
+    payload = public_payload(None, total_count=513)
+    assert payload["response"]["body"]["items"] == ""
+    client, _session = fake_client_factory(FakeResponse(payload))
+    with pytest.raises(ForestParseError) as caught:
+        await client.travel.mountain_weather(num_of_rows=10)
+    assert caught.value.failure_kind == "envelope"
+
+
+async def test_page_past_the_end_stays_empty_success(fake_client_factory: Any) -> None:
+    payload = public_payload(None, total_count=5, page_no=2, num_of_rows=10)
+    client, _session = fake_client_factory(FakeResponse(payload))
+    page = await client.travel.mountain_weather(page_no=2, num_of_rows=10)
+    assert page.items == ()
+
+
+async def test_mountain_weather_obsid_quirk_only_warns(
+    fake_client_factory: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    # 2026-12-02 실측: obsid 단건 조회는 totalCount=1·items ""(상류 quirk).
+    client, _session = fake_client_factory(FakeResponse(public_payload(None, total_count=1)))
+    with caplog.at_level(logging.WARNING, logger="krforest"):
+        page = await client.travel.mountain_weather(obs_id="1910", num_of_rows=5)
+    assert page.items == ()
+    assert "known upstream quirk" in caplog.text
+
+
+async def test_single_row_page_missing_value_key_is_not_drift(fake_client_factory: Any) -> None:
+    # 청정넷 1행 page는 빈 측정값 key를 뺀다 — 값 키는 행 3개 이상일 때만 본다.
+    row = {
+        key: value
+        for key, value in _live_row("forest_dust_measurements").items()
+        if key not in {"obsrt_pm01_val", "avoc_obsrt_pm01_val"}
+    }
+    page = await _call(fake_client_factory, "forest_dust_measurements", [row])
+    assert page.items[0].pm01 is None
+
+
+async def test_single_row_page_missing_identity_key_is_drift(fake_client_factory: Any) -> None:
+    row = {k: v for k, v in _live_row("forest_dust_measurements").items() if k != "obsrr_tpcd"}
+    with pytest.raises(ForestSchemaDriftError) as caught:
+        await _call(fake_client_factory, "forest_dust_measurements", [row])
+    assert set(caught.value.missing_fields) == {"station_code"}
+
+
+def test_every_drift_is_logged_with_names_only(caplog: pytest.LogCaptureFixture) -> None:
+    schema = {"name": SourceField(("nm",), True, "실측", identity=True)}
+    with caplog.at_level(logging.WARNING, logger="krforest"):
+        with pytest.raises(ForestSchemaDriftError):
+            check_schema_drift("x", [{"other": "SENSITIVE"}], schema)
+    assert "x schema drift" in caplog.text
+    assert "other" in caplog.text
+    assert "SENSITIVE" not in caplog.text

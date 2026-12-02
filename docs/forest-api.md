@@ -237,7 +237,13 @@ endpoint마다 "원천이 보내는 필드 → key 별칭"을 `krforest.parser.R
 - 전국휴양림표준데이터는 명세의 `rcrfrstAr`·`mainFcltyNm`·`telephoneNumber`를 먼저 읽는다. 종전
   파서는 옛 이름만 읽어 면적·주요시설·전화가 늘 None이었다(옛 이름도 계속 읽는다).
 - raw endpoint와 휴양림 파일 조합(`recreation_forests`)은 검사하지 않는다.
-- 정상 코드인데 `totalCount>0`이고 body에 `items` key가 없으면 `ForestParseError(failure_kind="envelope")`.
+- 식별 키(id·이름·시각)는 행 수와 무관하게 보고, 값 키(측정값 등)는 응답 행이 3개 이상일 때만 본다 —
+  청정넷 1행 page는 빈 측정값 key를 뺀다(실측). SHP는 DBF 필드 목록과 레이어 실제 행 수로 본다.
+- envelope: 정상 코드·`totalCount>0`인데 그 page 범위(`(pageNo-1)*numOfRows < totalCount`)에 행이 0건이면
+  (`"items": ""` 실측 형태 포함) `ForestParseError(failure_kind="envelope")`. 마지막 page를 지난 빈 page는
+  정상이다. 알려진 상류 quirk: 산악기상 `obsid` 단건 조회는 2026-12-02 실측 40/40 지점이
+  `totalCount=1`·`items: ""`라 경고만 남긴다(`MOUNTAIN_WEATHER_OBSID_QUIRK`).
+- 모든 drift·envelope 경고와 예외는 `krforest` logger에 필드·key 이름만으로 남는다(값 없음).
 - 새 key가 생긴 것만으로는 실패하지 않는다.
 - 끄는 손잡이: `ForestClient(schema_drift="warn")`은 `krforest` logger 경고만 남긴다. 기본 `"raise"`.
 
