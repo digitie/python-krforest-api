@@ -107,11 +107,18 @@ class ForestClient:
         session: AsyncSessionLike | None = None,
         service_key_param: str = "ServiceKey",
         schema_drift: SchemaDriftMode = "raise",
+        http_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         """``schema_drift``: 원천 응답의 선언 필드 key가 통째로 사라졌을 때의 처리.
 
         기본 ``"raise"``는 :class:`~krforest.exceptions.ForestSchemaDriftError`,
         ``"warn"``은 ``krforest`` logger 경고만 남기고 종전처럼 None 필드로 계속한다.
+
+        ``http_transport``: 주면 이 client가 만드는 세션의 모든 요청(API·파일 다운로드·redirect
+        후속 포함)이 그 ``httpx.AsyncBaseTransport``로 나간다(호출 로그 래퍼 등). User-Agent·
+        timeout·redirect 정책은 라이브러리 것을 그대로 쓴다. transport는 빌린 것이라
+        :meth:`aclose`가 닫지 않는다(호출자 소유). 연결 한도 같은 transport 옵션은 호출자
+        몫이다. ``session``과 함께 주면 ``ValueError``.
         """
         self.schema_drift: SchemaDriftMode = validate_schema_drift_mode(schema_drift)
         self.config = ForestConfig.from_env(
@@ -127,6 +134,7 @@ class ForestClient:
             session=session,
             service_key_param=service_key_param,
             max_rps=self.config.max_rps,
+            http_transport=http_transport,
         )
         self.travel = TravelNamespace(self)
         self.safety = SafetyNamespace(self)
