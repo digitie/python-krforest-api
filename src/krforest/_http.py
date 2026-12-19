@@ -64,7 +64,7 @@ def _new_session(
             follow_redirects=True,
             headers={
                 "User-Agent": (
-                    "Mozilla/5.0 (compatible; krforest/0.1; "
+                    "Mozilla/5.0 (compatible; krforest/0.2; "
                     "+https://github.com/digitie/python-krforest-api)"
                 )
             },
@@ -128,13 +128,14 @@ class ForestHttp:
         response_type_value: str | None = None,
     ) -> NormalizedPayload:
         key_param = service_key_param or self.service_key_param
-        query: dict[str, Any] = {key_param: self.api_key}
+        query: dict[str, Any] = {}
         if provider == "data.go.kr" and response_format.lower() == "json":
             # response_type_value는 JSON을 요청할 때만 쓰인다(예: 청정넷은 소문자
             # "json"이 아니라 대문자 "JSON"만 인식). XML 응답 형식에는 적용되지 않는다.
             query[response_type_param or "_type"] = response_type_value or "json"
         if params:
             query.update(params)
+        query[key_param] = self.api_key
 
         safe_context = CallContext(
             provider=provider,
@@ -197,10 +198,59 @@ class ForestHttp:
         provider: str = "data.go.kr",
         endpoint: str | None = None,
     ) -> bytes:
+        if max_bytes is not None and max_bytes < 0:
+            raise ValueError("max_bytes must be >= 0")
+        safe_endpoint = endpoint or redact_secret(url, self.api_key)
         await self._rate_limiter.acquire()
+        if isinstance(self.session, httpx.AsyncClient) and max_bytes is not None:
+            try:
+                stream_response = await send_after_token(
+                    self.session,
+                    self.session.build_request("GET", url, timeout=self.timeout),
+                    self._rate_limiter,
+                    stream=True,
+                    follow_redirects=False,
+                )
+            except httpx.HTTPError as exc:
+                message = redact_secret(str(exc), self.api_key)
+                raise ForestRequestError(
+                    f"request failed: {message}",
+                    provider=provider,
+                    endpoint=safe_endpoint,
+                    failure_kind="network",
+                ) from None
+            try:
+                if int(stream_response.status_code) >= 300:
+                    await stream_response.aread()
+                    _raise_for_status(
+                        stream_response,
+                        provider=provider,
+                        endpoint=safe_endpoint,
+                        api_key=self.api_key,
+                        params={},
+                    )
+                if max_bytes == 0:
+                    return b""
+                buf = bytearray()
+                async for chunk in stream_response.aiter_bytes():
+                    buf.extend(chunk)
+                    if len(buf) >= max_bytes:
+                        break
+                return bytes(buf[:max_bytes])
+            except httpx.HTTPError as exc:
+                message = redact_secret(str(exc), self.api_key)
+                raise ForestRequestError(
+                    f"request failed: {message}",
+                    provider=provider,
+                    endpoint=safe_endpoint,
+                    failure_kind="network",
+                ) from None
+            finally:
+                await stream_response.aclose()
+
         try:
             if isinstance(self.session, httpx.AsyncClient):
-                response = await send_after_token(
+                response: ResponseLike = await send_after_token(
                     self.session,
                     self.session.build_request("GET", url, timeout=self.timeout),
                     self._rate_limiter,
@@ -215,13 +265,13 @@ class ForestHttp:
             raise ForestRequestError(
                 f"request failed: {message}",
                 provider=provider,
-                endpoint=endpoint or url,
+                endpoint=safe_endpoint,
                 failure_kind="network",
             ) from None
         _raise_for_status(
             response,
             provider=provider,
-            endpoint=endpoint or url,
+            endpoint=safe_endpoint,
             api_key=self.api_key,
             params={},
         )
@@ -260,7 +310,7 @@ def _decode_payload(
                     "JSON response root must be an object",
                     provider=provider,
                     endpoint=endpoint,
-                    response=payload,
+                    response=_redact_payload(payload, api_key),
                     failure_kind="parse",
                 )
             return payload
@@ -274,7 +324,7 @@ def _decode_payload(
                 provider=provider,
                 endpoint=endpoint,
                 failure_kind="parse",
-            ) from exc
+            ) from None
     message = redact_secret(text, api_key)[:300]
     raise ForestParseError(
         f"unsupported response body: {message}",
@@ -324,14 +374,14 @@ def _normalize_payload(
             response = payload["response"]
             header = response.get("header", {})
             body = response.get("body", {})
-        except AttributeError as exc:
+        except AttributeError:
             raise ForestParseError(
                 "response did not contain response.header/body",
                 provider=provider,
                 endpoint=endpoint,
-                response=payload,
+                response=_redact_payload(payload, api_key),
                 failure_kind="parse",
-            ) from exc
+            ) from None
     elif isinstance(payload.get("header"), dict) and isinstance(
         payload.get("body"), dict
     ):
@@ -369,7 +419,7 @@ def _normalize_payload(
             "top-level resultCode",
             provider=provider,
             endpoint=endpoint,
-            response=payload,
+            response=_redact_payload(payload, api_key),
             failure_kind="parse",
         )
 
@@ -378,12 +428,12 @@ def _normalize_payload(
             "response.header and response.body must be objects",
             provider=provider,
             endpoint=endpoint,
-            response=payload,
+            response=_redact_payload(payload, api_key),
             failure_kind="parse",
         )
 
-    code = str(header.get("resultCode", "")).strip()
-    message = str(header.get("resultMsg", "")).strip()
+    code = str(header.get("resultCode") or "").strip()
+    message = str(header.get("resultMsg") or "").strip()
     if code not in {"", "00", "0000", "NORMAL_CODE"}:
         if code == "03":
             return NormalizedPayload(
@@ -419,12 +469,12 @@ def _normalize_payload(
         items = normalize_items(body.get("items", []))
     except TypeError as exc:
         raise ForestParseError(
-            str(exc),
+            redact_secret(str(exc), api_key),
             provider=provider,
             endpoint=endpoint,
-            response=payload,
+            response=_redact_payload(payload, api_key),
             failure_kind="parse",
-        ) from exc
+        ) from None
 
     return NormalizedPayload(
         items=items,
@@ -508,7 +558,7 @@ def _raise_openapi_service_error(
             "OpenAPI_ServiceResponse must be an object",
             provider=provider,
             endpoint=endpoint,
-            response=data,
+            response=_redact_payload(data, api_key),
             failure_kind="parse",
         )
     header = data.get("cmmMsgHeader", data)
@@ -517,10 +567,10 @@ def _raise_openapi_service_error(
             "OpenAPI_ServiceResponse header must be an object",
             provider=provider,
             endpoint=endpoint,
-            response=data,
+            response=_redact_payload(data, api_key),
             failure_kind="parse",
         )
-    code = str(header.get("returnReasonCode", "")).strip()
+    code = str(header.get("returnReasonCode") or "").strip()
     message = str(
         header.get("returnAuthMsg")
         or header.get("errMsg")

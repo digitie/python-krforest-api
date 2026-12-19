@@ -176,6 +176,8 @@ def _recreation_forest_base_rows(
             if forest_id in seen_ids:
                 continue
             seen_ids.add(forest_id)
+            if forest_name is not None:
+                seen_names.add(forest_name)
         elif forest_name is not None:
             if forest_name in seen_names:
                 continue

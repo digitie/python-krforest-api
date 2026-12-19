@@ -7,21 +7,31 @@ import re
 import traceback as _traceback
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
+from ._convert import redact_secret
 from .exceptions import ForestApiError
+
+_KST = timezone(timedelta(hours=9))
+_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:service_?key|api_?key|x_?api_?key|cert_?key|auth_?key|access_?key|"
+    r"access_?token|refresh_?token|key)=)([^&\s'\"]+)",
+    re.IGNORECASE,
+)
 
 SENSITIVE_KEYS = {
     "authorization",
     "apikey",
     "xapikey",
     "servicekey",
+    "key",
     "certkey",
+    "authkey",
+    "accesskey",
     "accesstoken",
     "refreshtoken",
 }
@@ -97,7 +107,14 @@ def redact_sensitive(obj: Any) -> Any:
 _RETRYABLE_FAILURE_KINDS = {"network", "rate_limit", "server"}
 
 
-def debug_error(exc: Exception) -> dict[str, Any]:
+def _scrub_text(text: str, secret: str | None) -> str:
+    scrubbed = _QUERY_SECRET_RE.sub(r"\1[redacted]", text)
+    if secret:
+        scrubbed = redact_secret(scrubbed, secret)
+    return scrubbed
+
+
+def debug_error(exc: Exception, *, secret: str | None = None) -> dict[str, Any]:
     """예외를 디버그 UI/fixture에 넣기 쉬운 구조화 dict로 변환한다.
 
     ``type``/``message``/``traceback``은 모든 예외에 공통으로 채워진다.
@@ -108,14 +125,18 @@ def debug_error(exc: Exception) -> dict[str, Any]:
 
     payload: dict[str, Any] = {
         "type": type(exc).__name__,
-        "message": str(exc),
-        "traceback": _traceback.format_exception(type(exc), exc, exc.__traceback__),
+        "message": _scrub_text(str(exc), secret),
+        "traceback": [
+            _scrub_text(line, secret)
+            for line in _traceback.format_exception(type(exc), exc, exc.__traceback__)
+        ],
     }
     if isinstance(exc, ForestApiError):
+        endpoint = _scrub_text(exc.endpoint, secret) if exc.endpoint else exc.endpoint
         payload.update(
             {
                 "provider": exc.provider,
-                "endpoint": exc.endpoint,
+                "endpoint": endpoint,
                 "status_code": exc.status_code,
                 "result_code": exc.result_code,
                 "failure_kind": exc.failure_kind,
@@ -172,7 +193,7 @@ def save_fixture(
         "processed": redact_sensitive(jsonable(processed_result)),
         "assertion": dict(assertion or DEFAULT_ASSERTION),
         "meta": {
-            "created_at": datetime.now(ZoneInfo("Asia/Seoul")).isoformat(),
+            "created_at": datetime.now(_KST).isoformat(),
             "library_version": library_version,
             "source": "debug_ui",
         },

@@ -15,13 +15,14 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from ._convert import redact_secret
 from ._drift import (
     FieldAliases,
     SchemaDriftMode,
     check_schema_drift,
     validate_schema_drift_mode,
 )
-from ._http import AsyncSessionLike, ForestHttp, ResponseLike
+from ._http import AsyncSessionLike, ForestHttp, ResponseLike, _redact_payload
 from ._httpx import send_after_token
 from ._mountain_stations import mountain_stations
 from ._ratelimit import AsyncTokenBucket
@@ -41,7 +42,9 @@ from .exceptions import (
     ForestAuthError,
     ForestNoDataError,
     ForestParseError,
+    ForestRateLimitError,
     ForestRequestError,
+    ForestServerError,
 )
 from .models import (
     ApiEndpoint,
@@ -142,10 +145,28 @@ class ForestClient:
         self.closed = False
 
     @classmethod
-    def from_env(cls, **kwargs: Any) -> ForestClient:
+    def from_env(
+        cls,
+        *,
+        api_key: str | None = None,
+        timeout: float | str | None = None,
+        max_rps: float | str | None = None,
+        session: AsyncSessionLike | None = None,
+        service_key_param: str = "ServiceKey",
+        schema_drift: SchemaDriftMode = "raise",
+        http_transport: httpx.AsyncBaseTransport | None = None,
+    ) -> ForestClient:
         """환경 변수 기반 설정으로 클라이언트를 만든다."""
 
-        return cls(**kwargs)
+        return cls(
+            api_key=api_key,
+            timeout=timeout,
+            max_rps=max_rps,
+            session=session,
+            service_key_param=service_key_param,
+            schema_drift=schema_drift,
+            http_transport=http_transport,
+        )
 
     async def __aenter__(self) -> ForestClient:
         return self
@@ -254,7 +275,7 @@ class ForestClient:
                 processed=None,
                 trace=trace,
                 catalog=jsonable(entry),
-                error=debug_error(exc),
+                error=debug_error(exc, secret=self.api_key),
             )
 
         elapsed_ms = round((time.monotonic() - started_at) * 1000, 1)
@@ -290,6 +311,13 @@ class ForestClient:
     ) -> AsyncIterator[Page[T]]:
         """Page 반환 메서드를 비동기 페이지 단위로 순회한다."""
 
+        if max_pages is not None and max_pages < 0:
+            raise ValueError("max_pages must be >= 0")
+        if max_items is not None and max_items < 0:
+            raise ValueError("max_items must be >= 0")
+        if max_pages == 0 or max_items == 0:
+            return
+
         fetched = 0
         current = page_no
         pages = 0
@@ -299,7 +327,12 @@ class ForestClient:
             if page.is_empty:
                 return
             if page_ceiling is None:
-                estimated = -(-page.total_count // num_of_rows) if num_of_rows > 0 else 1
+                effective_rows = (
+                    min(page.num_of_rows, len(page.items))
+                    if page.num_of_rows > 0
+                    else len(page.items)
+                )
+                estimated = -(-page.total_count // effective_rows) if effective_rows > 0 else 1
                 page_ceiling = min(max(estimated, 1), _ITER_PAGES_HARD_PAGE_CAP)
             yield page
             pages += 1
@@ -362,13 +395,14 @@ class ForestClient:
             try:
                 parsed.append(parser(row))
             except (TypeError, ValueError) as exc:
+                safe_msg = redact_secret(str(exc), self.api_key)
                 raise ForestParseError(
-                    f"{endpoint.key}: failed to parse item: {exc}",
+                    f"{endpoint.key}: failed to parse item: {safe_msg}",
                     provider=endpoint.provider,
                     endpoint=endpoint.operation,
                     failure_kind="parse",
-                    response=row,
-                ) from exc
+                    response=_redact_payload(row, self.api_key),
+                ) from None
         requested_num_of_rows = (
             int(params["numOfRows"]) if params and "numOfRows" in params else max(len(parsed), 10)
         )
@@ -573,9 +607,12 @@ class TravelNamespace:
         """국립자연휴양림 예약 정보 OpenAPI 레코드를 조회한다."""
 
         query = dict(params)
-        query["goodsNm"] = goods_name
-        query["startStngDt"] = start_stay_date
-        query["endStngDt"] = end_stay_date
+        if goods_name is not None:
+            query["goodsNm"] = goods_name
+        if start_stay_date is not None:
+            query["startStngDt"] = start_stay_date
+        if end_stay_date is not None:
+            query["endStngDt"] = end_stay_date
         return await self._client._page(
             api_endpoint("national_recreation_forest_reservations"),
             _page_params(query, page_no=page_no, num_of_rows=num_of_rows),
@@ -597,10 +634,14 @@ class TravelNamespace:
         """전국 휴양림 표준데이터를 주소와 좌표 포함 모델로 조회한다."""
 
         query = dict(params)
-        query["rcrfrstNm"] = name
-        query["ctprvnNm"] = sido_name
-        query["rcrfrstType"] = forest_type
-        query["stayngPosblYn"] = _yn_value(accommodation_available)
+        if name is not None:
+            query["rcrfrstNm"] = name
+        if sido_name is not None:
+            query["ctprvnNm"] = sido_name
+        if forest_type is not None:
+            query["rcrfrstType"] = forest_type
+        if accommodation_available is not None:
+            query["stayngPosblYn"] = _yn_value(accommodation_available)
         return await self._client._page(
             api_endpoint("standard_recreation_forests"),
             _page_params(query, page_no=page_no, num_of_rows=num_of_rows),
@@ -745,8 +786,10 @@ class SafetyNamespace:
         """산불 발생 통계 레코드를 조회한다."""
 
         query = dict(params)
-        query["searchStDt"] = search_start_date
-        query["searchEdDt"] = search_end_date
+        if search_start_date is not None:
+            query["searchStDt"] = search_start_date
+        if search_end_date is not None:
+            query["searchEdDt"] = search_end_date
         return await self._client.raw_endpoint(
             "wildfire_stats",
             query,
@@ -786,7 +829,8 @@ class SafetyNamespace:
         """V2 시도별 산불위험 예보지수 레코드를 조회한다."""
 
         query = dict(params)
-        query["localAreas"] = local_areas
+        if local_areas is not None:
+            query["localAreas"] = local_areas
         if exclude_forecast is not None:
             query["excludeForecast"] = _exclude_forecast_value(exclude_forecast)
         return await self._client._page(
@@ -809,8 +853,10 @@ class SafetyNamespace:
         """V2 시군구별 산불위험 예보지수 레코드를 조회한다."""
 
         query = dict(params)
-        query["localAreas"] = local_areas
-        query["upplocalcd"] = upper_local_code
+        if local_areas is not None:
+            query["localAreas"] = local_areas
+        if upper_local_code is not None:
+            query["upplocalcd"] = upper_local_code
         if exclude_forecast is not None:
             query["excludeForecast"] = _exclude_forecast_value(exclude_forecast)
         return await self._client._page(
@@ -982,22 +1028,11 @@ class FileDataNamespace:
             timeout=self._client.timeout,
             rate_limiter=self._client._http._rate_limiter,
         )
-        if int(response.status_code) in {401, 403}:
-            raise ForestAuthError(
-                f"HTTP {response.status_code}: {response.text[:200]}",
-                provider="data.go.kr",
-                endpoint=dataset.detail_url,
-                status_code=int(response.status_code),
-                failure_kind="auth",
-            )
-        if int(response.status_code) >= 400:
-            raise ForestRequestError(
-                f"HTTP {response.status_code}: {response.text[:200]}",
-                provider="data.go.kr",
-                endpoint=dataset.detail_url,
-                status_code=int(response.status_code),
-                failure_kind="request",
-            )
+        _raise_for_file_status(
+            response,
+            provider="data.go.kr",
+            endpoint=dataset.detail_url,
+        )
         return _extract_download_url(response.text, base_url=dataset.detail_url)
 
     async def download(self, data_go_id: str, *, max_bytes: int | None = None) -> bytes:
@@ -1073,9 +1108,9 @@ def _page_params(
         raise ValueError("page_no must be >= 1")
     if not 1 <= num_of_rows <= 1000:
         raise ValueError("num_of_rows must be between 1 and 1000")
-    query = {"pageNo": page_no, "numOfRows": num_of_rows}
-    if params:
-        query.update(dict(params))
+    query: dict[str, Any] = dict(params) if params else {}
+    query["pageNo"] = page_no
+    query["numOfRows"] = num_of_rows
     return query
 
 
@@ -1146,14 +1181,11 @@ async def _submit_forest_go_download_history(
         endpoint=FOREST_GO_FILE_DOWNLOAD_POPUP_URL,
         rate_limiter=rate_limiter,
     )
-    if int(popup.status_code) >= 400:
-        raise ForestRequestError(
-            f"HTTP {popup.status_code}: {popup.text[:200]}",
-            provider=dataset.provider,
-            endpoint=FOREST_GO_FILE_DOWNLOAD_POPUP_URL,
-            status_code=int(popup.status_code),
-            failure_kind="request",
-        )
+    _raise_for_file_status(
+        popup,
+        provider=dataset.provider,
+        endpoint=FOREST_GO_FILE_DOWNLOAD_POPUP_URL,
+    )
 
     history_data = {
         "dataType": dataset.download_path,
@@ -1182,14 +1214,54 @@ async def _submit_forest_go_download_history(
         rate_limiter=rate_limiter,
         attempts=1,
     )
-    if int(response.status_code) >= 400:
-        raise ForestRequestError(
-            f"HTTP {response.status_code}: {response.text[:200]}",
-            provider=dataset.provider,
-            endpoint=FOREST_GO_FILE_DOWNLOAD_HISTORY_URL,
-            status_code=int(response.status_code),
-            failure_kind="request",
+    _raise_for_file_status(
+        response,
+        provider=dataset.provider,
+        endpoint=FOREST_GO_FILE_DOWNLOAD_HISTORY_URL,
+    )
+
+
+def _raise_for_file_status(
+    response: ResponseLike,
+    *,
+    provider: str,
+    endpoint: str,
+) -> None:
+    status = int(response.status_code)
+    if status < 400:
+        return
+    message = f"HTTP {status}: {response.text[:200]}"
+    if status in {401, 403}:
+        raise ForestAuthError(
+            message,
+            provider=provider,
+            endpoint=endpoint,
+            status_code=status,
+            failure_kind="auth",
         )
+    if status == 429:
+        raise ForestRateLimitError(
+            message,
+            provider=provider,
+            endpoint=endpoint,
+            status_code=status,
+            failure_kind="rate_limit",
+        )
+    if 500 <= status < 600:
+        raise ForestServerError(
+            message,
+            provider=provider,
+            endpoint=endpoint,
+            status_code=status,
+            failure_kind="server",
+        )
+    raise ForestRequestError(
+        message,
+        provider=provider,
+        endpoint=endpoint,
+        status_code=status,
+        failure_kind="request",
+    )
 
 
 def _forest_go_tabs(dataset: FileDataset) -> str:
@@ -1279,7 +1351,7 @@ async def _get_detail_page(
         return await _send_file_request(
             session, "GET", url, timeout=timeout, rate_limiter=rate_limiter
         )
-    except Exception as exc:
+    except httpx.HTTPError as exc:
         raise ForestRequestError(
             f"failed to fetch data.go.kr file detail page: {exc}",
             provider="data.go.kr",
