@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import io
 import json
@@ -162,60 +163,99 @@ def forest_spatial_features(
     필드명으로 형식 변경을 검사한다(:func:`krforest._drift.check_schema_drift`).
     """
 
-    archive = _open_archive(data)
     name_filter = strip_or_none(name)
     geometry_type_filter = frozenset(geometry_types) if geometry_types is not None else None
     features: list[ForestSpatialFeature] = []
     seen_source_ids: set[str] = set()
+    budget = [0]
 
-    for reader, prj_text, source_file, layer_name in _open_readers_from_archive(archive):
-        transformer = _coordinate_transformer(prj_text)
-        layer_rows = 0
-        for shape_record in reader.iterShapeRecords():
-            shape_geometry_type = _shape_geometry_type(shape_record.shape)
-            if geometry_type_filter is not None and shape_geometry_type not in geometry_type_filter:
-                continue
-            layer_rows += 1
-            raw = _clean_record(shape_record.record.as_dict())
-            feature_name = _feature_name(raw)
-            if name_filter is not None and name_filter not in (feature_name or ""):
-                continue
+    with _open_archive(data) as archive:
+        for reader, prj_text, source_file, layer_name in _open_readers_from_archive(
+            archive, budget=budget
+        ):
+            transformer = _coordinate_transformer(prj_text)
+            layer_rows = 0
+            for shape_record in reader.iterShapeRecords():
+                shape_geometry_type = _shape_geometry_type(shape_record.shape)
+                if (
+                    geometry_type_filter is not None
+                    and shape_geometry_type not in geometry_type_filter
+                ):
+                    continue
+                layer_rows += 1
+                raw = _clean_record(shape_record.record.as_dict())
+                feature_name = _feature_name(raw)
+                if name_filter is not None and name_filter not in (feature_name or ""):
+                    continue
 
-            geometry = _shape_geometry(shape_record.shape, transformer)
-            source_id = _feature_source_id(raw, source_file, geometry)
-            if source_id in seen_source_ids:
-                continue
-            seen_source_ids.add(source_id)
-            latitude, longitude = _shape_centroid(shape_record.shape, transformer)
-            features.append(
-                ForestSpatialFeature(
-                    dataset_id=dataset.data_go_id,
-                    dataset_name=dataset.title,
-                    source_file=source_file,
-                    layer_name=layer_name,
-                    source_id=source_id,
-                    name=feature_name,
-                    geometry_type=shape_geometry_type or _geometry_type(geometry),
-                    geometry=geometry,
-                    bbox=_shape_bbox(shape_record.shape, transformer),
-                    latitude=latitude,
-                    longitude=longitude,
-                    raw=raw,
+                geometry = _shape_geometry(shape_record.shape, transformer)
+                source_id = _feature_source_id(raw, source_file, geometry)
+                if source_id in seen_source_ids:
+                    continue
+                seen_source_ids.add(source_id)
+                latitude, longitude = _shape_centroid(shape_record.shape, transformer)
+                features.append(
+                    ForestSpatialFeature(
+                        dataset_id=dataset.data_go_id,
+                        dataset_name=dataset.title,
+                        source_file=source_file,
+                        layer_name=layer_name,
+                        source_id=source_id,
+                        name=feature_name,
+                        geometry_type=shape_geometry_type or _geometry_type(geometry),
+                        geometry=geometry,
+                        bbox=_shape_bbox(shape_record.shape, transformer),
+                        latitude=latitude,
+                        longitude=longitude,
+                        raw=raw,
+                    )
                 )
-            )
-        if schema:
-            # DBF의 모든 행은 같은 필드를 갖는다 — 레이어(=응답 한 벌)마다 한 번 본다.
-            check_schema_drift(
-                f"{dataset.data_go_id}:{source_file}",
-                [_field_names(reader)] if layer_rows else [],
-                schema,
-                mode=schema_drift,
-                provider=dataset.provider,
-                row_count=layer_rows,
-            )
+            if schema:
+                # DBF의 모든 행은 같은 필드를 갖는다 — 레이어(=응답 한 벌)마다 한 번 본다.
+                check_schema_drift(
+                    f"{dataset.data_go_id}:{source_file}",
+                    [_field_names(reader)] if layer_rows else [],
+                    schema,
+                    mode=schema_drift,
+                    provider=dataset.provider,
+                    row_count=layer_rows,
+                )
 
-    for source_file, payload in _geojson_members(archive):
-        for feature in _geojson_features(payload):
+        for source_file, payload in _geojson_members(archive, budget=budget):
+            for feature in _geojson_features(payload):
+                raw = _clean_record(feature.get("properties", {}))
+                feature_name = _feature_name(raw) or strip_or_none(feature.get("name"))
+                if name_filter is not None and name_filter not in (feature_name or ""):
+                    continue
+                geometry = feature.get("geometry")
+                if not isinstance(geometry, Mapping):
+                    geometry = None
+                geometry_type = _geometry_type(geometry)
+                if geometry_type_filter is not None and geometry_type not in geometry_type_filter:
+                    continue
+                source_id = _feature_source_id(raw, source_file, geometry)
+                if source_id in seen_source_ids:
+                    continue
+                seen_source_ids.add(source_id)
+                latitude, longitude = _geometry_centroid(geometry)
+                features.append(
+                    ForestSpatialFeature(
+                        dataset_id=dataset.data_go_id,
+                        dataset_name=dataset.title,
+                        source_file=source_file,
+                        layer_name=_layer_name(source_file),
+                        source_id=source_id,
+                        name=feature_name,
+                        geometry_type=geometry_type,
+                        geometry=dict(geometry) if geometry is not None else None,
+                        bbox=_geometry_bbox(geometry),
+                        latitude=latitude,
+                        longitude=longitude,
+                        raw=raw,
+                    )
+                )
+
+        for source_file, feature in _gpx_features(archive, budget=budget):
             raw = _clean_record(feature.get("properties", {}))
             feature_name = _feature_name(raw) or strip_or_none(feature.get("name"))
             if name_filter is not None and name_filter not in (feature_name or ""):
@@ -248,39 +288,6 @@ def forest_spatial_features(
                 )
             )
 
-    for source_file, feature in _gpx_features(archive):
-        raw = _clean_record(feature.get("properties", {}))
-        feature_name = _feature_name(raw) or strip_or_none(feature.get("name"))
-        if name_filter is not None and name_filter not in (feature_name or ""):
-            continue
-        geometry = feature.get("geometry")
-        if not isinstance(geometry, Mapping):
-            geometry = None
-        geometry_type = _geometry_type(geometry)
-        if geometry_type_filter is not None and geometry_type not in geometry_type_filter:
-            continue
-        source_id = _feature_source_id(raw, source_file, geometry)
-        if source_id in seen_source_ids:
-            continue
-        seen_source_ids.add(source_id)
-        latitude, longitude = _geometry_centroid(geometry)
-        features.append(
-            ForestSpatialFeature(
-                dataset_id=dataset.data_go_id,
-                dataset_name=dataset.title,
-                source_file=source_file,
-                layer_name=_layer_name(source_file),
-                source_id=source_id,
-                name=feature_name,
-                geometry_type=geometry_type,
-                geometry=dict(geometry) if geometry is not None else None,
-                bbox=_geometry_bbox(geometry),
-                latitude=latitude,
-                longitude=longitude,
-                raw=raw,
-            )
-        )
-
     return tuple(features)
 
 
@@ -293,16 +300,19 @@ def archive_files(data: bytes) -> dict[str, bytes]:
         return {"download": data}
 
     files: dict[str, bytes] = {}
-    for info in archive.infolist():
-        if info.is_dir():
-            continue
-        files[_zip_member_display_name(info)] = archive.read(info.filename)
+    budget = [0]
+    with archive:
+        for info in archive.infolist():
+            if info.is_dir():
+                continue
+            _guard_zip_member(info, budget)
+            files[_zip_member_display_name(info)] = archive.read(info.filename)
     return files
 
 
 def _open_reader(data: bytes) -> tuple[Any, str | None]:
-    archive = _open_archive(data)
-    readers = _open_readers_from_archive(archive)
+    with _open_archive(data) as archive:
+        readers = _open_readers_from_archive(archive)
     if not readers:
         raise ForestParseError(
             "forest.go.kr SHP archive must include .shp, .shx, and .dbf files",
@@ -370,7 +380,7 @@ def _open_readers_from_archive(
             continue
         stem, extension = posixpath.splitext(info.filename)
         ext = extension.lower()
-        if ext in {".shp", ".shx", ".dbf", ".prj"}:
+        if ext in {".shp", ".shx", ".dbf", ".prj", ".cpg"}:
             groups.setdefault(stem.lower(), {})[ext] = info
 
     readers: list[tuple[Any, str | None, str, str]] = []
@@ -385,6 +395,17 @@ def _open_readers_from_archive(
         if prj_info is not None:
             _guard_zip_member(prj_info, budget)
             prj_text = archive.read(prj_info.filename).decode("ascii", errors="ignore")
+        dbf_encoding = "cp949"
+        cpg_info = members.get(".cpg")
+        if cpg_info is not None:
+            _guard_zip_member(cpg_info, budget)
+            cpg_text = archive.read(cpg_info.filename).decode("ascii", errors="ignore").strip()
+            if cpg_text:
+                try:
+                    codecs.lookup(cpg_text)
+                    dbf_encoding = cpg_text
+                except LookupError:
+                    pass
         _guard_zip_member(shp_info, budget)
         _guard_zip_member(shx_info, budget)
         _guard_zip_member(dbf_info, budget)
@@ -393,7 +414,7 @@ def _open_readers_from_archive(
                 shp=io.BytesIO(archive.read(shp_info.filename)),
                 shx=io.BytesIO(archive.read(shx_info.filename)),
                 dbf=io.BytesIO(archive.read(dbf_info.filename)),
-                encoding="cp949",
+                encoding=dbf_encoding,
                 encodingErrors="replace",
             )
         except (shapefile.ShapefileException, struct.error, IndexError) as exc:
@@ -524,7 +545,7 @@ def _clean_record(record: Mapping[str, Any]) -> dict[str, Any]:
 def _record_point(raw: Mapping[str, Any], shape: Any) -> tuple[float | None, float | None]:
     x = to_float_or_none(first_text(raw, *_X_KEYS))
     y = to_float_or_none(first_text(raw, *_Y_KEYS))
-    if x is not None and y is not None:
+    if x is not None and y is not None and (x, y) != (0.0, 0.0):
         return x, y
 
     points = getattr(shape, "points", None) or []
@@ -542,6 +563,7 @@ def _record_point(raw: Mapping[str, Any], shape: Any) -> tuple[float | None, flo
 def _coordinate_transformer(prj_text: str | None) -> Any:
     try:
         from pyproj import CRS, Transformer
+        from pyproj.exceptions import CRSError
     except ModuleNotFoundError as exc:  # pragma: no cover
         raise ForestParseError(
             "pyproj is required to convert forest.go.kr SHP coordinates to WGS84",
@@ -549,7 +571,15 @@ def _coordinate_transformer(prj_text: str | None) -> Any:
             failure_kind="parse",
         ) from exc
 
-    source = CRS.from_wkt(prj_text) if prj_text else CRS.from_epsg(5179)
+    cleaned_prj = prj_text.strip() if prj_text else ""
+    try:
+        source = CRS.from_wkt(cleaned_prj) if cleaned_prj else CRS.from_epsg(5179)
+    except CRSError:
+        raise ForestParseError(
+            "forest.go.kr SHP archive contains an invalid .prj coordinate system",
+            provider="forest.go.kr",
+            failure_kind="parse",
+        ) from None
     return Transformer.from_crs(source, CRS.from_epsg(4326), always_xy=True)
 
 
@@ -655,7 +685,13 @@ def _is_coordinate_pair(value: Any) -> bool:
     return isinstance(value[0], (int, float)) and isinstance(value[1], (int, float))
 
 
-def _geojson_members(archive: zipfile.ZipFile) -> Iterator[tuple[str, dict[str, Any]]]:
+def _geojson_members(
+    archive: zipfile.ZipFile,
+    *,
+    budget: list[int] | None = None,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    if budget is None:
+        budget = [0]
     for info in archive.infolist():
         if info.is_dir():
             continue
@@ -663,6 +699,7 @@ def _geojson_members(archive: zipfile.ZipFile) -> Iterator[tuple[str, dict[str, 
         lower = name.lower()
         if not (lower.endswith(".geojson") or lower.endswith(".json")):
             continue
+        _guard_zip_member(info, budget)
         text = _decode_text(archive.read(info.filename))
         try:
             payload = json.loads(text)
@@ -683,13 +720,20 @@ def _geojson_features(payload: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
         yield dict(payload)
 
 
-def _gpx_features(archive: zipfile.ZipFile) -> Iterator[tuple[str, dict[str, Any]]]:
+def _gpx_features(
+    archive: zipfile.ZipFile,
+    *,
+    budget: list[int] | None = None,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    if budget is None:
+        budget = [0]
     for info in archive.infolist():
         if info.is_dir():
             continue
         name = _zip_member_display_name(info)
         if not name.lower().endswith(".gpx"):
             continue
+        _guard_zip_member(info, budget)
         try:
             root = ET.fromstring(archive.read(info.filename))
         except ET.ParseError:

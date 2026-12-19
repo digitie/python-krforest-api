@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .exceptions import ForestAuthError
 
@@ -16,7 +17,7 @@ DEFAULT_MAX_RPS = 5.0
 class ForestConfig:
     """명시 인자와 환경 변수에서 만든 산림청 API 실행 설정."""
 
-    api_key: str
+    api_key: str = field(repr=False)
     timeout: float = DEFAULT_TIMEOUT
     max_rps: float = DEFAULT_MAX_RPS
 
@@ -58,10 +59,12 @@ def _resolve_positive_float(
 ) -> float:
     if value is None or value == "":
         return default
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a positive number")
     try:
         resolved = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{field_name} must be a positive number") from exc
-    if resolved <= 0:
-        raise ValueError(f"{field_name} must be greater than 0")
+    if not math.isfinite(resolved) or resolved <= 0:
+        raise ValueError(f"{field_name} must be a finite number greater than 0")
     return resolved

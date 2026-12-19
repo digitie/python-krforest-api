@@ -12,3 +12,4 @@ dist/
 !.env.example
 .codegraph
 .env.local
+.venv/

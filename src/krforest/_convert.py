@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 from xml.etree import ElementTree
 
 _LATITUDE_KEYS: tuple[str, ...] = (
@@ -136,10 +138,35 @@ def _element_value(element: ElementTree.Element) -> Any:
     return grouped
 
 
+_PERCENT_HEX_RE = re.compile(r"%[0-9A-F]{2}")
+
+
+def _secret_variants(secret: str) -> tuple[str, ...]:
+    raw_candidates = {
+        secret,
+        quote(secret, safe=""),
+        quote_plus(secret),
+        unquote(secret),
+        unquote_plus(secret),
+    }
+    variants: set[str] = set()
+    for candidate in raw_candidates:
+        if not candidate:
+            continue
+        variants.add(candidate)
+        lowered = _PERCENT_HEX_RE.sub(lambda match: match.group(0).lower(), candidate)
+        if lowered:
+            variants.add(lowered)
+    return tuple(sorted(variants, key=len, reverse=True))
+
+
 def redact_secret(text: str, secret: str | None) -> str:
     if not secret:
         return text
-    return text.replace(secret, "[redacted]")
+    redacted = text
+    for variant in _secret_variants(secret):
+        redacted = redacted.replace(variant, "[redacted]")
+    return redacted
 
 
 SENSITIVE_PARAM_KEYS: frozenset[str] = frozenset(
