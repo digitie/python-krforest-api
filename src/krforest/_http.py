@@ -98,8 +98,6 @@ class ForestHttp:
     ) -> None:
         reject_session_with_transport(session, http_transport)
         api_key = "".join(str(api_key).split())
-        if not api_key:
-            raise ForestAuthError("api_key is required", failure_kind="auth")
         if not service_key_param:
             raise ValueError("service_key_param must not be empty")
         self.api_key = api_key
@@ -127,6 +125,8 @@ class ForestHttp:
         response_type_param: str | None = None,
         response_type_value: str | None = None,
     ) -> NormalizedPayload:
+        if not self.api_key:
+            raise ForestAuthError("api_key is required", failure_kind="auth")
         key_param = service_key_param or self.service_key_param
         query: dict[str, Any] = {}
         if provider == "data.go.kr" and response_format.lower() == "json":
@@ -221,9 +221,8 @@ class ForestHttp:
                 ) from None
             try:
                 if int(stream_response.status_code) >= 300:
-                    await stream_response.aread()
                     _raise_for_status(
-                        stream_response,
+                        httpx.Response(stream_response.status_code),
                         provider=provider,
                         endpoint=safe_endpoint,
                         api_key=self.api_key,
@@ -233,7 +232,7 @@ class ForestHttp:
                     return b""
                 buf = bytearray()
                 async for chunk in stream_response.aiter_bytes():
-                    buf.extend(chunk)
+                    buf.extend(chunk[: max_bytes - len(buf)])
                     if len(buf) >= max_bytes:
                         break
                 return bytes(buf[:max_bytes])

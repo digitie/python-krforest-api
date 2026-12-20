@@ -26,13 +26,16 @@ class ForestConfig:
         cls,
         *,
         api_key: str | None = None,
+        files_only: bool = False,
         timeout: float | str | None = None,
         max_rps: float | str | None = None,
     ) -> ForestConfig:
         resolved_key = _normalize_api_key(api_key) or _normalize_api_key(
             os.getenv(DEFAULT_ENV_NAME)
         )
-        if not resolved_key:
+        if files_only:
+            resolved_key = ""
+        elif not resolved_key:
             raise ForestAuthError(
                 f"api_key is required. Pass api_key=... or set {DEFAULT_ENV_NAME}",
                 failure_kind="auth",

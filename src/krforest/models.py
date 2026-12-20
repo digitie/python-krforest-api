@@ -359,3 +359,19 @@ class RecreationForest(ForestModel):
     reservation_policies: tuple[RawRecord, ...] = ()
     reservation_records: tuple[RecreationForestReservation, ...] = ()
     raw: RawRecord = Field(default_factory=dict, repr=False)
+
+
+class ForestWelfareInstitution(ForestModel):
+    """한국산림복지진흥원 소속기관 CSV의 한 행."""
+
+    source_id: str
+    name: str
+    tel: str | None
+    address: str | None
+    jibun_address: str | None
+    latitude: float | None
+    longitude: float | None
+    legal_code: str | None
+    coordinate_conflict: bool = False
+    address_conflict: bool = False
+    raw: RawRecord = Field(repr=False)
