@@ -419,3 +419,11 @@ async def test_live_landslide_risk_map_archive_downloads_files() -> None:
 
     assert any(name.endswith(".tif") for name in files)
     assert any(name.endswith(".xml") for name in files)
+
+
+async def test_live_forest_welfare_institutions():
+    async with ForestClient(files_only=True, timeout=LIVE_TIMEOUT) as client:
+        rows = await client.travel.forest_welfare_institutions()
+    assert rows and len({row.source_id for row in rows}) == len(rows)
+    assert all(row.name and row.address and "" not in row.raw for row in rows)
+    assert all(row.latitude and row.longitude for row in rows)

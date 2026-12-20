@@ -20,6 +20,7 @@ from .models import (
     ErosionControlDam,
     ForestDustMeasurement,
     ForestDustStation,
+    ForestWelfareInstitution,
     LandslideForecastIssue,
     MountainWeather,
     RecreationForestReservation,
@@ -561,3 +562,34 @@ def parse_datetime(value: Any) -> datetime | None:
     if parsed is None:
         return None
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=KST)
+
+
+WELFARE_SCHEMA = live(
+    {
+        "source_id": ("연번",),
+        "name": ("기관",),
+        "tel": ("연락처",),
+        "address": ("도로명주소",),
+        "jibun_address": ("구주소",),
+        "latitude": ("위도",),
+        "longitude": ("경도",),
+        "legal_code": ("법정코드",),
+    },
+    source="15061976 CSV 2026-12-20",
+    identity=("source_id", "name"),
+)
+
+
+def parse_forest_welfare_institution(row: Mapping[str, str]) -> ForestWelfareInstitution:
+    latitude, longitude = extract_coordinate(row)
+    return ForestWelfareInstitution(
+        source_id=row["연번"],
+        name=row["기관"],
+        tel=row.get("연락처"),
+        address=row.get("도로명주소") or row.get("구주소"),
+        jibun_address=row.get("구주소"),
+        latitude=latitude,
+        longitude=longitude,
+        legal_code=row.get("법정코드"),
+        raw=row,
+    )

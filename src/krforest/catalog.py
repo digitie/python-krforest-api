@@ -359,6 +359,18 @@ API_ENDPOINTS: tuple[ApiEndpoint, ...] = (
 
 FILE_DATASETS: tuple[FileDataset, ...] = (
     FileDataset(
+        data_go_id="15061976",
+        title="한국산림복지진흥원 소속기관정보",
+        categories=("travel",),
+        formats=("CSV",),
+        detail_url=f"{DATA_GO_BASE}/15061976/fileData.do",
+        description="산림복지진흥원 본원 및 소속기관의 주소, 연락처와 경위도.",
+        download_url=(
+            "https://www.data.go.kr/cmm/cmm/fileDownload.do"
+            "?atchFileId=FILE_000000002274873&fileDetailSn=1&insertDataPrcus=N"
+        ),
+    ),
+    FileDataset(
         data_go_id="PBD0000041",
         title="산림청 등산로정보 ZIP",
         categories=("travel",),

@@ -64,6 +64,7 @@ def test_catalog_lookup_and_invalid_category():
     assert dust_stations.data_go_id == "15078013"
     assert dust_stations.operation == "obsrrInfo"
     assert file_dataset("15112801").formats == ("CSV",)
+    assert file_dataset("15061976").formats == ("CSV",)
     assert file_dataset("PBD0000041").provider == "forest.go.kr"
     assert file_dataset("PBD0000031").download_path == "/trail/dule.zip"
     assert file_dataset("PBD0000221").download_path == "/sanrimedu/sanrimedu.zip"

@@ -55,6 +55,7 @@ from .models import (
     ForestDustStation,
     ForestSpatialFeature,
     ForestSpatialPoint,
+    ForestWelfareInstitution,
     LandslideForecastIssue,
     MountainStation,
     MountainWeather,
@@ -67,9 +68,11 @@ from .models import (
 )
 from .parser import (
     RESPONSE_SCHEMAS,
+    WELFARE_SCHEMA,
     parse_erosion_control_dam,
     parse_forest_dust_measurement,
     parse_forest_dust_station,
+    parse_forest_welfare_institution,
     parse_landslide_forecast_issue,
     parse_mountain_weather,
     parse_recreation_forest_reservation,
@@ -105,6 +108,7 @@ class ForestClient:
         self,
         *,
         api_key: str | None = None,
+        files_only: bool = False,
         timeout: float | str | None = None,
         max_rps: float | str | None = None,
         session: AsyncSessionLike | None = None,
@@ -126,6 +130,7 @@ class ForestClient:
         self.schema_drift: SchemaDriftMode = validate_schema_drift_mode(schema_drift)
         self.config = ForestConfig.from_env(
             api_key=api_key,
+            files_only=files_only,
             timeout=timeout,
             max_rps=max_rps,
         )
@@ -677,6 +682,16 @@ class TravelNamespace:
             schema=SPATIAL_FEATURE_SCHEMAS["PBD0000031"],
         )
 
+    async def forest_welfare_institutions(self) -> tuple[ForestWelfareInstitution, ...]:
+        """한국산림복지진흥원 소속기관 파일(15061976)을 조회한다."""
+        rows = csv_records(await self._client.files.download("15061976"))
+        if not rows:
+            raise ForestParseError("15061976: 빈 CSV", endpoint="15061976", failure_kind="parse")
+        check_schema_drift(
+            "15061976", rows, WELFARE_SCHEMA, mode=self._client.schema_drift, provider="data.go.kr"
+        )
+        return tuple(parse_forest_welfare_institution(row) for row in rows)
+
     async def forest_education_centers(
         self,
         *,
@@ -1021,6 +1036,8 @@ class FileDataNamespace:
                     endpoint=dataset.detail_url,
                     failure_kind="no_data",
                 )
+            return dataset.download_url
+        if dataset.download_url:
             return dataset.download_url
         response = await _get_detail_page(
             self._client._http.session,

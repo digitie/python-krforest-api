@@ -98,8 +98,6 @@ class ForestHttp:
     ) -> None:
         reject_session_with_transport(session, http_transport)
         api_key = "".join(str(api_key).split())
-        if not api_key:
-            raise ForestAuthError("api_key is required", failure_kind="auth")
         if not service_key_param:
             raise ValueError("service_key_param must not be empty")
         self.api_key = api_key
@@ -127,6 +125,8 @@ class ForestHttp:
         response_type_param: str | None = None,
         response_type_value: str | None = None,
     ) -> NormalizedPayload:
+        if not self.api_key:
+            raise ForestAuthError("api_key is required", failure_kind="auth")
         key_param = service_key_param or self.service_key_param
         query: dict[str, Any] = {}
         if provider == "data.go.kr" and response_format.lower() == "json":
