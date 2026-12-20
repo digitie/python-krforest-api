@@ -16,6 +16,7 @@ from ._convert import (
 )
 from ._drift import FieldAliases, live, unverified
 from ._mountain_stations import MOUNTAIN_STATIONS
+from .exceptions import ForestParseError
 from .models import (
     ErosionControlDam,
     ForestDustMeasurement,
@@ -581,6 +582,10 @@ WELFARE_SCHEMA = live(
 
 
 def parse_forest_welfare_institution(row: Mapping[str, str]) -> ForestWelfareInstitution:
+    if not row.get("연번") or not row.get("기관"):
+        raise ForestParseError(
+            "15061976: 연번 또는 기관 누락", endpoint="15061976", failure_kind="parse"
+        )
     latitude, longitude = extract_coordinate(row)
     return ForestWelfareInstitution(
         source_id=row["연번"],

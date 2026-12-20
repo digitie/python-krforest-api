@@ -3,6 +3,10 @@
 본 문서는 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따른다. 버전은 [Semantic Versioning](https://semver.org/lang/ko/)을 따른다.
 
 ## [Unreleased]
+### 산림복지진흥원 소속기관 (2026-12-20)
+
+- [파일 전용 모드와 소속기관 조회](docs/map-1691.md)를 추가했다.
+
 
 ### `http_transport=` 주입 (2026-12-12)
 
