@@ -372,4 +372,6 @@ class ForestWelfareInstitution(ForestModel):
     latitude: float | None
     longitude: float | None
     legal_code: str | None
+    coordinate_conflict: bool = False
+    address_conflict: bool = False
     raw: RawRecord = Field(repr=False)

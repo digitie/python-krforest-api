@@ -587,6 +587,14 @@ def parse_forest_welfare_institution(row: Mapping[str, str]) -> ForestWelfareIns
             "15061976: 연번 또는 기관 누락", endpoint="15061976", failure_kind="parse"
         )
     latitude, longitude = extract_coordinate(row)
+    coordinate_conflict = (
+        row.get("법정코드") == "3017011200" and longitude == 128.387856
+    )
+    if coordinate_conflict:
+        latitude = longitude = None
+    address_conflict = "양서동로 372" in row.get("구주소", "") and "계정리 산6" in row.get(
+        "도로명주소", ""
+    )
     return ForestWelfareInstitution(
         source_id=row["연번"],
         name=row["기관"],
@@ -596,5 +604,7 @@ def parse_forest_welfare_institution(row: Mapping[str, str]) -> ForestWelfareIns
         latitude=latitude,
         longitude=longitude,
         legal_code=row.get("법정코드"),
+        coordinate_conflict=coordinate_conflict,
+        address_conflict=address_conflict,
         raw=row,
     )

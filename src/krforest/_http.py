@@ -221,9 +221,8 @@ class ForestHttp:
                 ) from None
             try:
                 if int(stream_response.status_code) >= 300:
-                    await stream_response.aread()
                     _raise_for_status(
-                        stream_response,
+                        httpx.Response(stream_response.status_code),
                         provider=provider,
                         endpoint=safe_endpoint,
                         api_key=self.api_key,
@@ -233,7 +232,7 @@ class ForestHttp:
                     return b""
                 buf = bytearray()
                 async for chunk in stream_response.aiter_bytes():
-                    buf.extend(chunk)
+                    buf.extend(chunk[: max_bytes - len(buf)])
                     if len(buf) >= max_bytes:
                         break
                 return bytes(buf[:max_bytes])

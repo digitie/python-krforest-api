@@ -470,6 +470,9 @@ MOUNTAIN_WEATHER_OBSID_QUIRK = (
 )
 
 
+_WELFARE_MAX_BYTES = 1024**2
+
+
 @dataclass(frozen=True, slots=True)
 class TravelNamespace:
     _client: ForestClient
@@ -684,7 +687,12 @@ class TravelNamespace:
 
     async def forest_welfare_institutions(self) -> tuple[ForestWelfareInstitution, ...]:
         """한국산림복지진흥원 소속기관 파일(15061976)을 조회한다."""
-        rows = csv_records(await self._client.files.download("15061976"))
+        data = await self._client.files.download("15061976", max_bytes=_WELFARE_MAX_BYTES + 1)
+        if len(data) > _WELFARE_MAX_BYTES:
+            raise ForestParseError(
+                "15061976: CSV 크기 초과", endpoint="15061976", failure_kind="parse"
+            )
+        rows = csv_records(data)
         if not rows:
             raise ForestParseError("15061976: 빈 CSV", endpoint="15061976", failure_kind="parse")
         check_schema_drift(

@@ -424,6 +424,10 @@ async def test_live_landslide_risk_map_archive_downloads_files() -> None:
 async def test_live_forest_welfare_institutions():
     async with ForestClient(files_only=True, timeout=LIVE_TIMEOUT) as client:
         rows = await client.travel.forest_welfare_institutions()
-    assert rows and len({row.source_id for row in rows}) == len(rows)
+    for row in rows:
+        if row.legal_code == "3017011200" and row.raw["경도"] == "128.387856":
+            assert row.coordinate_conflict and row.latitude is row.longitude is None
+        else:
+            assert row.latitude and row.longitude
     assert all(row.name and row.address and "" not in row.raw for row in rows)
-    assert all(row.latitude and row.longitude for row in rows)
+    assert rows and len({row.source_id for row in rows}) == len(rows)
