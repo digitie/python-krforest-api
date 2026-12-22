@@ -3,6 +3,8 @@
 본 문서는 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따른다. 버전은 [Semantic Versioning](https://semver.org/lang/ko/)을 따른다.
 
 ## [Unreleased]
+- Python 기준을 3.12로 올렸다(`requires-python >=3.12`). 쓰는 앱이 모두 3.12다. CI도 3.12 하나로 돌린다. 공개 API와 해석 결과는 그대로다.
+
 ### 산림복지진흥원 소속기관 (2026-12-20)
 
 - 소속기관 파일 크기를 제한하고 주소 충돌 표시 및 본원 좌표 격리를 적용했다.
