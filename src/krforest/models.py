@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Generic, Literal, TypeAlias, TypeVar
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-RawRecord: TypeAlias = Mapping[str, Any]
-Category: TypeAlias = Literal["travel", "safety"]
-Provider: TypeAlias = Literal["forest.go.kr", "data.go.kr"]
-CatalogKind: TypeAlias = Literal["api", "file_dataset"]
-T = TypeVar("T")
+RawRecord = Mapping[str, Any]
+Category = Literal["travel", "safety"]
+Provider = Literal["forest.go.kr", "data.go.kr"]
+CatalogKind = Literal["api", "file_dataset"]
 
 
 class ForestModel(BaseModel):
@@ -31,7 +30,7 @@ class CallContext(ForestModel):
     collected_at: datetime | None = None
 
 
-class Page(ForestModel, Generic[T]):
+class Page[T](ForestModel):
     """페이지네이션 API 응답."""
 
     items: tuple[T, ...]
